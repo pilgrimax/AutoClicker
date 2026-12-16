@@ -49,6 +49,22 @@
             android:layout_marginTop="6dp"
             android:text="申请忽略电池优化" />
 
+        <Button
+            android:id="@+id/overlay_permission_button"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="授予悬浮窗权限（点位标记/悬浮控制窗）" />
+
+        <TextView
+            android:id="@+id/overlay_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="悬浮窗权限：未授予（标记和悬浮控制窗需要）"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
+
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
@@ -63,39 +79,71 @@
             android:textSize="18sp"
             android:textStyle="bold" />
 
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="点击周期（毫秒）：两次点击之间的间隔，最小 50，例如 1000 = 每秒点一次"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
+
         <EditText
             android:id="@+id/interval_input"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:hint="周期：两次点击间隔（毫秒）"
+            android:hint="点击周期，单位毫秒（最小 50）"
             android:inputType="number"
             android:minHeight="48dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="触摸时长（毫秒）：每次按下到抬起的时间，最小 20，一般 50~100"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
 
         <EditText
             android:id="@+id/duration_input"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:hint="触摸时长（毫秒）"
+            android:hint="触摸时长，单位毫秒（最小 20）"
             android:inputType="number"
             android:minHeight="48dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="循环次数：整套步骤重复几遍，0 = 一直循环直到手动停止"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
 
         <EditText
             android:id="@+id/loop_input"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:hint="循环次数（0 表示一直循环）"
+            android:hint="循环次数（0 = 一直循环）"
             android:inputType="number"
             android:minHeight="48dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="点击位置随机距离（dp）：在预设点周围此半径内随机偏移，0 = 精确点击原坐标"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
 
         <EditText
             android:id="@+id/radius_input"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:hint="点击位置随机半径（dp）"
+            android:hint="随机距离，单位 dp（0 = 精确点击）"
             android:inputType="numberDecimal"
             android:minHeight="48dp" />
 
@@ -121,6 +169,20 @@
             android:layout_marginTop="6dp"
             android:divider="#E5E7EB"
             android:dividerHeight="1dp" />
+
+        <CheckBox
+            android:id="@+id/show_markers_checkbox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="在屏幕上显示点位标记（编号圆点，不挡点击）" />
+
+        <Button
+            android:id="@+id/toggle_overlay_button"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="显示悬浮控制窗" />
 
         <Button
             android:id="@+id/start_button"

@@ -50,6 +50,7 @@ class MainActivity : Activity() {
         registerStatusReceiver()
         updateAccessibilityStatus()
         updateScheduleStatus()
+        updateOverlayStatus()
     }
 
     private fun loadSavedConfig() {
@@ -60,6 +61,7 @@ class MainActivity : Activity() {
         binding.radiusInput.setText(formatFloat(config.randomRadiusDp))
         steps.clear()
         steps.addAll(config.steps)
+        binding.showMarkersCheckbox.isChecked = Prefs.getShowMarkers(this)
     }
 
     private fun setupStepList() {
@@ -69,21 +71,21 @@ class MainActivity : Activity() {
                 if (position > 0) {
                     Collections.swap(steps, position, position - 1)
                     stepAdapter.notifyDataSetChanged()
-                    saveCurrentConfig()
+                    onStepsChanged()
                 }
             },
             onMoveDown = { position ->
                 if (position < steps.lastIndex) {
                     Collections.swap(steps, position, position + 1)
                     stepAdapter.notifyDataSetChanged()
-                    saveCurrentConfig()
+                    onStepsChanged()
                 }
             },
             onDelete = { position ->
                 if (position in steps.indices) {
                     steps.removeAt(position)
                     stepAdapter.notifyDataSetChanged()
-                    saveCurrentConfig()
+                    onStepsChanged()
                 }
             }
         )
@@ -116,7 +118,7 @@ class MainActivity : Activity() {
         binding.clearStepsButton.setOnClickListener {
             steps.clear()
             stepAdapter.notifyDataSetChanged()
-            saveCurrentConfig()
+            onStepsChanged()
             appendStatus("已清空全部步骤")
         }
 
@@ -131,6 +133,23 @@ class MainActivity : Activity() {
             } else {
                 service.stopTask()
             }
+        }
+
+        binding.overlayPermissionButton.setOnClickListener {
+            openOverlayPermissionSettings()
+        }
+
+        binding.toggleOverlayButton.setOnClickListener {
+            toggleOverlayControl()
+        }
+
+        binding.showMarkersCheckbox.setOnCheckedChangeListener { _, isChecked ->
+            Prefs.saveShowMarkers(this, isChecked)
+            if (isChecked && !OverlayController.canDrawOverlays(this)) {
+                toast("显示点位标记需要悬浮窗权限")
+                openOverlayPermissionSettings()
+            }
+            OverlayController.refreshMarkers(this)
         }
 
         binding.scheduleButton.setOnClickListener {
@@ -151,6 +170,7 @@ class MainActivity : Activity() {
         }
 
         val config = saveCurrentConfig()
+        normalizeInputs(config)
         if (config.steps.isEmpty()) {
             toast("请先添加至少一个点击步骤")
             return
@@ -212,22 +232,22 @@ class MainActivity : Activity() {
     private fun saveCurrentConfig(): TaskConfig {
         val interval = binding.intervalInput.text.toString()
             .toLongOrNull()
-            ?.coerceAtLeast(50L)
+            ?.coerceIn(50L, 3_600_000L)
             ?: 1000L
 
         val duration = binding.durationInput.text.toString()
             .toLongOrNull()
-            ?.coerceAtLeast(20L)
+            ?.coerceIn(20L, 60_000L)
             ?: 80L
 
         val loop = binding.loopInput.text.toString()
             .toIntOrNull()
-            ?.coerceAtLeast(0)
+            ?.coerceIn(0, 1_000_000)
             ?: 1
 
         val radius = binding.radiusInput.text.toString()
             .toFloatOrNull()
-            ?.coerceAtLeast(0f)
+            ?.coerceIn(0f, 200f)
             ?: 0f
 
         val config = TaskConfig(
@@ -239,6 +259,72 @@ class MainActivity : Activity() {
         )
         Prefs.saveConfig(this, config)
         return config
+    }
+
+    private fun onStepsChanged() {
+        saveCurrentConfig()
+        OverlayController.refreshMarkers(this)
+    }
+
+    /** 把超出范围被修正的参数回填到输入框，让用户看到实际生效值。 */
+    private fun normalizeInputs(config: TaskConfig) {
+        binding.intervalInput.setText(config.intervalMs.toString())
+        binding.durationInput.setText(config.durationMs.toString())
+        binding.loopInput.setText(config.loopCount.toString())
+        binding.radiusInput.setText(formatFloat(config.randomRadiusDp))
+    }
+
+    private fun openOverlayPermissionSettings() {
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
+            } catch (_: Exception) {
+                toast("请在系统设置中手动允许悬浮窗权限")
+            }
+        }
+    }
+
+    private fun toggleOverlayControl() {
+        if (OverlayController.isControlShowing) {
+            OverlayController.hideControl()
+            updateOverlayStatus()
+            return
+        }
+        // 先保存当前参数，悬浮窗点开始时读的是已保存配置
+        normalizeInputs(saveCurrentConfig())
+        if (!OverlayController.canDrawOverlays(this)) {
+            toast("悬浮窗需要先授予悬浮窗权限")
+            openOverlayPermissionSettings()
+            return
+        }
+        if (OverlayController.showControl(this)) {
+            OverlayController.refreshMarkers(this)
+            appendStatus("悬浮窗已显示，可切换到目标应用后点开始")
+        } else {
+            toast("悬浮窗显示失败，请检查悬浮窗权限")
+        }
+        updateOverlayStatus()
+    }
+
+    private fun updateOverlayStatus() {
+        val granted = OverlayController.canDrawOverlays(this)
+        binding.overlayStatus.text = if (granted) {
+            "悬浮窗权限：已授予"
+        } else {
+            "悬浮窗权限：未授予（标记和悬浮控制窗需要）"
+        }
+        binding.toggleOverlayButton.text = if (OverlayController.isControlShowing) {
+            "隐藏悬浮控制窗"
+        } else {
+            "显示悬浮控制窗"
+        }
     }
 
     private fun isAccessibilityEnabled(): Boolean {
@@ -326,7 +412,7 @@ class MainActivity : Activity() {
             if (x >= 0 && y >= 0) {
                 steps.add(ClickStep(x, y))
                 stepAdapter.notifyDataSetChanged()
-                saveCurrentConfig()
+                onStepsChanged()
                 appendStatus("已添加步骤 ${steps.size}：($x, $y)")
             }
         }
@@ -336,6 +422,9 @@ class MainActivity : Activity() {
         super.onResume()
         updateAccessibilityStatus()
         updateScheduleStatus()
+        updateOverlayStatus()
+        // 从悬浮窗权限设置页返回后，标记开关开着就立即显示
+        OverlayController.refreshMarkers(this)
     }
 
     override fun onDestroy() {

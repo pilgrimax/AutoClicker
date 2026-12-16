@@ -33,6 +33,7 @@ class StepAdapter(
         val delete = view.findViewById<ImageButton>(R.id.delete_button)
 
         val step = steps[position]
+        view.findViewById<TextView>(R.id.step_number).text = (position + 1).toString()
         stepText.text = "步骤 ${position + 1}    (${step.x}, ${step.y})"
 
         moveUp.isEnabled = position > 0

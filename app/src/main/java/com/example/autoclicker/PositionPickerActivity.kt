@@ -42,6 +42,7 @@ class PositionPickerActivity : Activity() {
                 MotionEvent.ACTION_MOVE -> {
                     binding.coordText.text =
                         "X: ${event.rawX.toInt()}  Y: ${event.rawY.toInt()}\n松开确认"
+                    showMarker(event.rawX, event.rawY)
                     true
                 }
 
@@ -66,6 +67,17 @@ class PositionPickerActivity : Activity() {
                 else -> true
             }
         }
+    }
+
+    /** 在手指位置显示十字圆点记号，圆心对准将要保存的坐标。 */
+    private fun showMarker(rawX: Float, rawY: Float) {
+        val marker = binding.markerText
+        marker.visibility = View.VISIBLE
+        // 布局尺寸未量好时 width 为 0，用默认 40dp 估算居中
+        val size = if (marker.width > 0) marker.width
+        else (40 * resources.displayMetrics.density).toInt()
+        marker.translationX = rawX - size / 2f
+        marker.translationY = rawY - size / 2f
     }
 
     companion object {

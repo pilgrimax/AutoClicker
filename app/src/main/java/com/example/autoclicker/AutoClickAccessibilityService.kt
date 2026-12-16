@@ -30,6 +30,13 @@ class AutoClickAccessibilityService : AccessibilityService() {
     @Volatile
     private var running = false
 
+    val isRunning: Boolean
+        get() = running
+
+    // 每次 start/stop 自增，防止旧任务的 finally 覆盖新任务的悬浮窗状态
+    @Volatile
+    private var taskGeneration = 0
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
@@ -49,6 +56,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
         }
 
         stopTask(notify = false)
+        val generation = ++taskGeneration
         running = true
         sendStatus("任务开始，共 ${config.steps.size} 个步骤")
 
@@ -107,15 +115,20 @@ class AutoClickAccessibilityService : AccessibilityService() {
             } catch (e: Exception) {
                 sendStatus("任务异常：${e.message ?: e.javaClass.simpleName}")
             } finally {
-                running = false
+                if (generation == taskGeneration) {
+                    running = false
+                    OverlayController.updateTaskStatus(null, running = false)
+                }
             }
         }
     }
 
     fun stopTask(notify: Boolean = true) {
+        taskGeneration++
         running = false
         taskJob?.cancel()
         taskJob = null
+        OverlayController.updateTaskStatus(null, running = false)
         if (notify) {
             sendStatus("任务已停止")
         }
@@ -184,6 +197,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
     }
 
     private fun sendStatus(message: String) {
+        OverlayController.updateTaskStatus(message, running)
         sendBroadcast(
             Intent(ACTION_STATUS)
                 .putExtra(EXTRA_STATUS, message)

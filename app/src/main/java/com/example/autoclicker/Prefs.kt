@@ -25,6 +25,7 @@ object Prefs {
     private const val KEY_RADIUS = "random_radius_dp"
     private const val KEY_STEPS = "steps"
     private const val KEY_SCHEDULED_AT = "scheduled_at"
+    private const val KEY_SHOW_MARKERS = "show_markers"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -65,10 +66,10 @@ object Prefs {
         }
 
         return TaskConfig(
-            intervalMs = p.getLong(KEY_INTERVAL, 1000L).coerceAtLeast(50L),
-            durationMs = p.getLong(KEY_DURATION, 80L).coerceAtLeast(20L),
-            loopCount = p.getInt(KEY_LOOP, 1).coerceAtLeast(0),
-            randomRadiusDp = p.getFloat(KEY_RADIUS, 0f).coerceAtLeast(0f),
+            intervalMs = p.getLong(KEY_INTERVAL, 1000L).coerceIn(50L, 3_600_000L),
+            durationMs = p.getLong(KEY_DURATION, 80L).coerceIn(20L, 60_000L),
+            loopCount = p.getInt(KEY_LOOP, 1).coerceIn(0, 1_000_000),
+            randomRadiusDp = p.getFloat(KEY_RADIUS, 0f).coerceIn(0f, 200f),
             steps = steps
         )
     }
@@ -79,6 +80,13 @@ object Prefs {
 
     fun getScheduledAt(context: Context): Long =
         prefs(context).getLong(KEY_SCHEDULED_AT, 0L)
+
+    fun saveShowMarkers(context: Context, show: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SHOW_MARKERS, show).apply()
+    }
+
+    fun getShowMarkers(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SHOW_MARKERS, true)
 
     fun clearScheduledAt(context: Context) {
         prefs(context).edit().remove(KEY_SCHEDULED_AT).apply()

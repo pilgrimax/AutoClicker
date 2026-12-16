@@ -10,6 +10,17 @@
     android:paddingBottom="8dp">
 
     <TextView
+        android:id="@+id/step_number"
+        android:layout_width="28dp"
+        android:layout_height="28dp"
+        android:layout_marginEnd="8dp"
+        android:background="@drawable/step_number_bg"
+        android:gravity="center"
+        android:textColor="#FFFFFF"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+
+    <TextView
         android:id="@+id/step_text"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
