@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="page_padding">16dp</dimen>
+    <dimen name="card_padding">18dp</dimen>
+    <dimen name="card_radius">18dp</dimen>
+    <dimen name="button_radius">28dp</dimen>
+    <dimen name="chip_radius">16dp</dimen>
+    <dimen name="section_gap">14dp</dimen>
+    <dimen name="top_bar_height">60dp</dimen>
+    <dimen name="tab_bar_height">62dp</dimen>
+    <dimen name="icon_button_size">44dp</dimen>
+</resources>

@@ -1,55 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:paddingStart="4dp"
-    android:paddingTop="8dp"
-    android:paddingEnd="4dp"
-    android:paddingBottom="8dp">
-
-    <TextView
-        android:id="@+id/step_number"
-        android:layout_width="28dp"
-        android:layout_height="28dp"
-        android:layout_marginEnd="8dp"
-        android:background="@drawable/step_number_bg"
-        android:gravity="center"
-        android:textColor="#FFFFFF"
-        android:textSize="13sp"
-        android:textStyle="bold" />
-
-    <TextView
-        android:id="@+id/step_text"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_weight="1"
-        android:textColor="@color/text_primary"
-        android:textSize="15sp" />
-
-    <ImageButton
-        android:id="@+id/move_up_button"
-        android:layout_width="44dp"
-        android:layout_height="44dp"
-        android:background="?android:attr/selectableItemBackgroundBorderless"
-        android:contentDescription="上移"
-        android:src="@android:drawable/arrow_up_float" />
-
-    <ImageButton
-        android:id="@+id/move_down_button"
-        android:layout_width="44dp"
-        android:layout_height="44dp"
-        android:background="?android:attr/selectableItemBackgroundBorderless"
-        android:contentDescription="下移"
-        android:src="@android:drawable/arrow_down_float" />
-
-    <ImageButton
-        android:id="@+id/delete_button"
-        android:layout_width="44dp"
-        android:layout_height="44dp"
-        android:background="?android:attr/selectableItemBackgroundBorderless"
-        android:contentDescription="删除"
-        android:src="@android:drawable/ic_menu_delete" />
-
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical"
+    android:orientation="horizontal" android:paddingStart="4dp" android:paddingTop="7dp"
+    android:paddingEnd="0dp" android:paddingBottom="7dp">
+    <TextView android:id="@+id/step_number" android:layout_width="28dp" android:layout_height="28dp"
+        android:layout_marginEnd="10dp" android:background="@drawable/step_number_bg" android:fontFamily="sans-serif-medium"
+        android:gravity="center" android:textColor="#FFFFFF" android:textSize="13sp" />
+    <TextView android:id="@+id/step_text" android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_weight="1" android:textColor="@color/text_primary" android:textSize="15sp" />
+    <ImageButton android:id="@+id/move_up_button" android:layout_width="42dp" android:layout_height="42dp"
+        android:background="@drawable/icon_btn_bg" android:contentDescription="上移"
+        android:padding="10dp" android:src="@drawable/ic_chevron_up" android:tint="@color/icon_tint" />
+    <ImageButton android:id="@+id/move_down_button" android:layout_width="42dp" android:layout_height="42dp"
+        android:background="@drawable/icon_btn_bg" android:contentDescription="下移"
+        android:padding="10dp" android:src="@drawable/ic_chevron_down" android:tint="@color/icon_tint" />
+    <ImageButton android:id="@+id/delete_button" android:layout_width="42dp" android:layout_height="42dp"
+        android:background="@drawable/icon_btn_bg" android:contentDescription="删除"
+        android:padding="10dp" android:src="@drawable/ic_delete" android:tint="@color/danger" />
 </LinearLayout>

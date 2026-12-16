@@ -6,7 +6,6 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -16,6 +15,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -48,9 +48,9 @@ object RecorderController {
     private var statusText: TextView? = null
     private var actionsList: LinearLayout? = null
     private var actionsScroll: ScrollView? = null
-    private var recordButton: TextView? = null
-    private var playButton: TextView? = null
-    private var hideButton: TextView? = null
+    private var recordButton: ImageButton? = null
+    private var playButton: ImageButton? = null
+    private var hideButton: ImageButton? = null
 
     private var captureView: CaptureView? = null
     private var captureParams: WindowManager.LayoutParams? = null
@@ -130,21 +130,16 @@ object RecorderController {
         recording = false
         markersVisible = true
 
-        fun iconButton(symbol: String, desc: String): TextView =
-            TextView(app).apply {
-                text = symbol
-                contentDescription = desc
-                setTextColor(0xFF111827.toInt())
-                textSize = 20f
-                gravity = Gravity.CENTER
-                minWidth = dp(app, 44)
-                minHeight = dp(app, 44)
-                setPadding(dp(app, 6), dp(app, 6), dp(app, 6), dp(app, 6))
-            }
+        fun iconButton(
+            iconRes: Int,
+            desc: String,
+            tint: Int = UiStyle.ICON_TINT
+        ): ImageButton = UiStyle.iconButton(app, iconRes, desc, tint)
 
         val title = TextView(app).apply {
             textSize = 16f
-            setTextColor(0xFF111827.toInt())
+            setTextColor(UiStyle.TEXT_PRIMARY)
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             isSingleLine = true
             ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(
@@ -153,9 +148,9 @@ object RecorderController {
                 1f
             )
         }
-        val save = iconButton("💾", "保存脚本")
-        val move = iconButton("✥", "拖动窗口")
-        val close = iconButton("×", "关闭录制窗")
+        val save = iconButton(R.drawable.ic_save, "保存脚本", UiStyle.PRIMARY_DARK)
+        val move = iconButton(R.drawable.ic_drag, "拖动窗口")
+        val close = iconButton(R.drawable.ic_close, "关闭录制窗")
 
         val titleBar = LinearLayout(app).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -167,12 +162,11 @@ object RecorderController {
             addView(close)
         }
 
-        val record = iconButton("●", "开始/停止录制")
-        record.setTextColor(0xFFC62828.toInt())
-        val play = iconButton("▶", "播放/停止脚本")
-        val add = iconButton("＋", "添加点击动作（长按删除最后一个）")
-        val hide = iconButton("◎", "显示/隐藏动作标记")
-        val gear = iconButton("⚙", "通用设置")
+        val record = iconButton(R.drawable.ic_record, "开始/停止录制", UiStyle.DANGER)
+        val play = iconButton(R.drawable.ic_play, "播放/停止脚本", UiStyle.PRIMARY_DARK)
+        val add = iconButton(R.drawable.ic_plus, "添加点击动作（长按删除最后一个）")
+        val hide = iconButton(R.drawable.ic_eye, "显示/隐藏动作标记")
+        val gear = iconButton(R.drawable.ic_settings, "通用设置")
 
         val iconColumn = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
@@ -186,7 +180,7 @@ object RecorderController {
 
         val status = TextView(app).apply {
             textSize = 13f
-            setTextColor(0xFF374151.toInt())
+            setTextColor(UiStyle.TEXT_PRIMARY)
         }
         val actions = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
@@ -218,17 +212,13 @@ object RecorderController {
 
         val panel = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(app, 14).toFloat()
-                setColor(0xF2FFFFFF.toInt())
-                setStroke(dp(app, 1), 0xFFD1D5DB.toInt())
-            }
+            setBackgroundResource(R.drawable.overlay_panel_bg)
+            elevation = dp(app, 6).toFloat()
             addView(titleBar)
             addView(body)
         }
 
-        val params = overlayParams(dp(app, 230), WindowManager.LayoutParams.WRAP_CONTENT)
+        val params = overlayParams(dp(app, 244), WindowManager.LayoutParams.WRAP_CONTENT)
             .apply {
                 x = dp(app, 6)
                 y = dp(app, 140)
@@ -260,7 +250,7 @@ object RecorderController {
             recordButton = record
             playButton = play
             hideButton = hide
-            refreshPanel("点 ● 开始录制，或 ＋ 添加点击动作")
+            refreshPanel("点录制按钮开始录制，或点加号添加点击动作")
             refreshMarkers()
             true
         } catch (_: Exception) {
@@ -343,8 +333,12 @@ object RecorderController {
             statusText?.text = status
         }
         refreshActionRows(current)
-        recordButton?.text = if (recording) "■" else "●"
-        hideButton?.text = if (markersVisible) "◎" else "◌"
+        recordButton?.setImageResource(
+            if (recording) R.drawable.ic_stop else R.drawable.ic_record
+        )
+        hideButton?.setColorFilter(
+            if (markersVisible) UiStyle.ICON_TINT else UiStyle.TEXT_SECONDARY
+        )
         hideButton?.alpha = if (markersVisible) 1f else 0.45f
         applyPlayState(AutoClickAccessibilityService.instance?.isRunning == true)
     }
@@ -362,7 +356,7 @@ object RecorderController {
             list.addView(TextView(context).apply {
                 text = "暂无动作"
                 textSize = 12f
-                setTextColor(0xFF6B7280.toInt())
+                setTextColor(UiStyle.TEXT_SECONDARY)
             })
             return
         }
@@ -372,7 +366,7 @@ object RecorderController {
             val label = TextView(context).apply {
                 text = "${index + 1}. $kind (${first.x}, ${first.y}) ${action.durationMs}MS"
                 textSize = 12f
-                setTextColor(0xFF6B7280.toInt())
+                setTextColor(UiStyle.TEXT_SECONDARY)
                 isSingleLine = true
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 layoutParams = LinearLayout.LayoutParams(
@@ -381,14 +375,14 @@ object RecorderController {
                     1f
                 )
             }
-            val delete = TextView(context).apply {
-                text = "×"
-                contentDescription = "删除动作 ${index + 1}"
-                textSize = 18f
-                setTextColor(0xFFC62828.toInt())
-                gravity = Gravity.CENTER
-                minWidth = dp(context, 36)
-                minHeight = dp(context, 36)
+            val delete = UiStyle.iconButton(
+                context,
+                R.drawable.ic_close,
+                "删除动作 ${index + 1}",
+                tint = UiStyle.DANGER,
+                sizeDp = 36,
+                iconPaddingDp = 10
+            ).apply {
                 setOnClickListener { removeActionAt(index) }
             }
             list.addView(LinearLayout(context).apply {
@@ -449,7 +443,7 @@ object RecorderController {
             return
         }
         recording = true
-        refreshPanel("录制中：触摸将被记录（不会传到目标应用），点 ■ 停止")
+        refreshPanel("录制中：触摸将被记录（不会传到目标应用），点停止按钮结束")
     }
 
     private fun stopRecording(save: Boolean) {
@@ -466,7 +460,7 @@ object RecorderController {
         recording = false
         if (save) {
             val count = script?.actions?.size ?: 0
-            refreshPanel("录制结束，共 $count 个动作，点 💾 保存")
+            refreshPanel("录制结束，共 $count 个动作，点保存按钮保存")
         }
         refreshMarkers()
     }
@@ -482,7 +476,7 @@ object RecorderController {
             else -> action
         }
         script = current.copy(actions = current.actions + adjusted)
-        markDirty("录制中：已记录 ${script?.actions?.size ?: 0} 个动作，点 ■ 停止")
+        markDirty("录制中：已记录 ${script?.actions?.size ?: 0} 个动作，点停止按钮结束")
     }
 
     // ---------- 播放 / 添加 / 标记 / 设置 ----------
@@ -490,7 +484,7 @@ object RecorderController {
     private fun togglePlayback() {
         val context = appContext ?: return
         if (recording) {
-            toast(context, "录制中，先点 ■ 停止录制再播放")
+            toast(context, "录制中，先停止录制再播放")
             return
         }
         val service = AutoClickAccessibilityService.instance
@@ -504,7 +498,7 @@ object RecorderController {
         }
         val current = script ?: return
         if (current.actions.isEmpty()) {
-            toast(context, "没有动作，先点 ● 录制或 ＋ 添加")
+            toast(context, "没有动作，先录制或点加号添加")
             return
         }
         service.startScript(current)
@@ -583,7 +577,7 @@ object RecorderController {
         val prefix = if (recording) "录制中：" else ""
         markDirty(
             "${prefix}已删除动作 ${index + 1}，剩余 ${actions.size} 个" +
-                if (recording) "，点 ■ 停止" else "，点 💾 保存"
+                if (recording) "，点停止按钮结束" else "，点保存按钮保存"
         )
         // 录制中刷新捕获层上的编号/轨迹；停止后刷新编号标记
         captureView?.invalidate()
@@ -601,7 +595,7 @@ object RecorderController {
         val current = script ?: return
         showSettingsDialog(context, current, asOverlay = true) { updated ->
             script = updated
-            markDirty("通用设置已更新，点 💾 保存脚本")
+            markDirty("通用设置已更新，点保存按钮保存脚本")
         }
     }
 
@@ -618,9 +612,11 @@ object RecorderController {
     }
 
     private fun applyPlayState(running: Boolean) {
-        playButton?.text = if (running) "❚❚" else "▶"
-        playButton?.setTextColor(
-            if (running) 0xFFC62828.toInt() else 0xFF111827.toInt()
+        playButton?.setImageResource(
+            if (running) R.drawable.ic_pause else R.drawable.ic_play
+        )
+        playButton?.setColorFilter(
+            if (running) UiStyle.DANGER else UiStyle.PRIMARY_DARK
         )
     }
 
@@ -641,8 +637,9 @@ object RecorderController {
             val marker = TextView(context).apply {
                 text = (index + 1).toString()
                 gravity = Gravity.CENTER
-                setTextColor(0xFFFFFFFF.toInt())
+                setTextColor(UiStyle.WHITE)
                 textSize = 14f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
                 setBackgroundResource(R.drawable.step_number_bg)
                 contentDescription = "动作 ${index + 1} 标记"
             }
@@ -754,7 +751,7 @@ object RecorderController {
             }
         )
         script = current.copy(actions = actions)
-        markDirty("动作 ${index + 1} 已移动，点 💾 保存")
+        markDirty("动作 ${index + 1} 已移动，点保存按钮保存")
     }
 
     /** 录制窗拖动（标题栏/移动图标）。 */
@@ -812,9 +809,9 @@ object RecorderController {
         private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 3f * density
-            color = 0xCCC62828.toInt()
+            color = 0xCCE5484D.toInt()
         }
-        private val bannerPaint = Paint().apply { color = 0xCC111827.toInt() }
+        private val bannerPaint = Paint().apply { color = 0xCC16211A.toInt() }
         private val bannerTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFFFFFFFF.toInt()
             textAlign = Paint.Align.CENTER
@@ -825,10 +822,10 @@ object RecorderController {
             strokeWidth = 4f * density
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
-            color = 0xE6C62828.toInt()
+            color = 0xE6E5484D.toInt()
         }
         private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xE6C62828.toInt()
+            color = 0xE6E5484D.toInt()
         }
         private val numberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFFFFFFFF.toInt()
@@ -1028,18 +1025,21 @@ object RecorderController {
             parent.addView(TextView(context).apply {
                 text = label
                 textSize = 16f
-                setTextColor(0xFF111827.toInt())
+                setTextColor(UiStyle.TEXT_PRIMARY)
             })
             parent.addView(TextView(context).apply {
                 text = description
                 textSize = 13f
-                setTextColor(0xFF6B7280.toInt())
+                setTextColor(UiStyle.TEXT_SECONDARY)
             })
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
             val input = EditText(context).apply {
+                setBackgroundResource(R.drawable.input_bg)
+                setPadding(dp(context, 12), dp(context, 10), dp(context, 12), dp(context, 10))
+                setTextColor(UiStyle.TEXT_PRIMARY)
                 setText(value)
                 setSelection(text.length)
                 inputType = InputType.TYPE_CLASS_NUMBER
@@ -1054,7 +1054,7 @@ object RecorderController {
             row.addView(TextView(context).apply {
                 text = unit
                 textSize = 14f
-                setTextColor(0xFF6B7280.toInt())
+                setTextColor(UiStyle.TEXT_SECONDARY)
             })
             parent.addView(row)
             parent.addView(View(context).apply {

@@ -26,7 +26,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 录制器页：脚本列表（播放/编辑/定时/删除/导出），右下 ＋ 新建脚本并
+ * 录制器页：脚本列表（播放/编辑/定时/删除/导出），右下加号新建脚本并
  * 打开录制悬浮窗；点脚本行打开录制窗继续录制/调整。底部页签切回点击器。
  */
 class RecorderActivity : Activity() {
@@ -44,7 +44,7 @@ class RecorderActivity : Activity() {
             if (!message.isNullOrBlank()) {
                 binding.statusText.text = message
             }
-            // 播放/停止状态变化时刷新列表里的 ▶/❚❚ 图标
+            // 播放/停止状态变化时刷新列表里的播放/暂停图标
             if (::adapter.isInitialized) {
                 adapter.notifyDataSetChanged()
             }
@@ -66,7 +66,7 @@ class RecorderActivity : Activity() {
 
         binding.newScriptButton.setOnClickListener { createScript() }
         binding.menuButton.setOnClickListener {
-            toast("点脚本行打开录制窗；✎ 改名/通用设置；⏰ 定时执行；⤴ 导出 JSON")
+            toast("点脚本行打开录制窗；铅笔图标改名/通用设置；时钟图标定时执行；导出图标导出 JSON")
         }
         binding.tabClicker.setOnClickListener { finish() }
         binding.tabRecorder.setOnClickListener { /* 已在录制器页 */ }
@@ -106,7 +106,7 @@ class RecorderActivity : Activity() {
             val name = scripts.firstOrNull { it.id == scriptId }?.name ?: "脚本"
             binding.statusText.text =
                 "已设置定时：${formatTime(scheduledAt)} 执行「$name」" +
-                    "（点该脚本的 ⏰ 可改时间；点击器页可取消定时）"
+                    "（点该脚本的时钟图标可改时间；点击器页可取消定时）"
         }
     }
 
@@ -125,7 +125,7 @@ class RecorderActivity : Activity() {
     private fun openRecorderWindow(script: RecordScript) {
         if (!ensureOverlayPermission()) return
         if (RecorderController.showPanel(this, script)) {
-            toast("录制窗已打开：切到目标应用，点 ● 开始录制")
+            toast("录制窗已打开：切到目标应用，点录制按钮开始录制")
         } else {
             toast("录制窗打开失败，请检查悬浮窗权限")
         }
@@ -340,7 +340,12 @@ class RecorderActivity : Activity() {
                         "执行 ${if (s.loopCount == 0) "无限" else s.loopCount.toString()} 次 · " +
                         "周期 ${s.intervalMs}MS"
                 val running = AutoClickAccessibilityService.instance?.isRunning == true
-                itemBinding.playScriptButton.text = if (running) "❚❚" else "▶"
+                itemBinding.playScriptButton.setImageResource(
+                    if (running) R.drawable.ic_pause else R.drawable.ic_play
+                )
+                itemBinding.playScriptButton.setColorFilter(
+                    if (running) UiStyle.DANGER else UiStyle.PRIMARY_DARK
+                )
                 itemBinding.playScriptButton.setOnClickListener { togglePlay(script) }
                 itemBinding.editScriptButton.setOnClickListener { editScript(script) }
                 itemBinding.scheduleScriptButton.setOnClickListener {

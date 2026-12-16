@@ -6,30 +6,31 @@
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="@dimen/top_bar_height"
         android:background="@color/primary"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="8dp"
         android:paddingEnd="16dp">
 
-        <TextView
+        <ImageButton
             android:id="@+id/back_button"
             android:layout_width="44dp"
             android:layout_height="44dp"
+            android:layout_marginStart="-8dp"
+            android:background="@drawable/icon_btn_bg_light"
             android:contentDescription="返回"
-            android:gravity="center"
-            android:text="←"
-            android:textColor="#FFFFFF"
-            android:textSize="22sp" />
+            android:padding="11dp"
+            android:src="@drawable/ic_back"
+            android:tint="#FFFFFF" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="任务自动点击器"
             android:textColor="#FFFFFF"
-            android:textSize="19sp"
-            android:textStyle="bold" />
+            android:fontFamily="sans-serif-medium"
+            android:textSize="20sp" />
     </LinearLayout>
 
     <ScrollView
@@ -42,7 +43,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="16dp">
+            android:padding="@dimen/page_padding">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -68,8 +69,8 @@
                     android:background="@drawable/btn_green"
                     android:text="确定"
                     android:textColor="#FFFFFF"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
+                    android:fontFamily="sans-serif-medium"
+                    android:textSize="16sp" />
             </LinearLayout>
 
             <LinearLayout
@@ -77,22 +78,24 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
                 android:background="@drawable/card_bg"
+                android:elevation="1dp"
                 android:orientation="vertical"
-                android:padding="16dp">
+                android:padding="@dimen/card_padding">
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="点击周期"
                     android:textColor="@color/text_primary"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
+                    android:fontFamily="sans-serif-medium"
+                    android:textSize="16sp" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
                     android:text="点击周期，即每 X 周期点击一次。决定了点击速度，数值越小，速度越快；不同手机、应用下最快速度也不同；1000ms 为 1 秒"
+                    android:lineSpacingMultiplier="1.18"
                     android:textColor="@color/text_secondary"
                     android:textSize="13sp" />
 
@@ -130,22 +133,24 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
                 android:background="@drawable/card_bg"
+                android:elevation="1dp"
                 android:orientation="vertical"
-                android:padding="16dp">
+                android:padding="@dimen/card_padding">
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="触摸时长"
                     android:textColor="@color/text_primary"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
+                    android:fontFamily="sans-serif-medium"
+                    android:textSize="16sp" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
                     android:text="每次点击模拟触摸屏幕的时长（按下到抬起），太短会导致部分应用下点击无效"
+                    android:lineSpacingMultiplier="1.18"
                     android:textColor="@color/text_secondary"
                     android:textSize="13sp" />
 
@@ -183,22 +188,24 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
                 android:background="@drawable/card_bg"
+                android:elevation="1dp"
                 android:orientation="vertical"
-                android:padding="16dp">
+                android:padding="@dimen/card_padding">
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="执行次数"
                     android:textColor="@color/text_primary"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
+                    android:fontFamily="sans-serif-medium"
+                    android:textSize="16sp" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
                     android:text="循环执行多少次，0 表示无限次"
+                    android:lineSpacingMultiplier="1.18"
                     android:textColor="@color/text_secondary"
                     android:textSize="13sp" />
 
@@ -236,22 +243,24 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
                 android:background="@drawable/card_bg"
+                android:elevation="1dp"
                 android:orientation="vertical"
-                android:padding="16dp">
+                android:padding="@dimen/card_padding">
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="点击位置随机距离"
                     android:textColor="@color/text_primary"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
+                    android:fontFamily="sans-serif-medium"
+                    android:textSize="16sp" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
                     android:text="点击位置偏移随机距离，反检测；0 表示精确点击原坐标"
+                    android:lineSpacingMultiplier="1.18"
                     android:textColor="@color/text_secondary"
                     android:textSize="13sp" />
 
@@ -289,22 +298,24 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
                 android:background="@drawable/card_bg"
+                android:elevation="1dp"
                 android:orientation="vertical"
-                android:padding="16dp">
+                android:padding="@dimen/card_padding">
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="滑动持续时间"
                     android:textColor="@color/text_primary"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
+                    android:fontFamily="sans-serif-medium"
+                    android:textSize="16sp" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
                     android:text="模拟滑动时滑动运行时间，一般在 300～500ms 效果会好一些，太快会导致滑动不可用（预留参数）"
+                    android:lineSpacingMultiplier="1.18"
                     android:textColor="@color/text_secondary"
                     android:textSize="13sp" />
 
@@ -343,9 +354,10 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
                 android:background="@drawable/card_bg"
+                android:elevation="1dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:padding="16dp">
+                android:padding="@dimen/card_padding">
 
                 <TextView
                     android:layout_width="0dp"
@@ -366,8 +378,9 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
                 android:background="@drawable/card_bg"
+                android:elevation="1dp"
                 android:orientation="vertical"
-                android:padding="16dp">
+                android:padding="@dimen/card_padding">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -381,8 +394,8 @@
                         android:layout_weight="1"
                         android:text="快速设置"
                         android:textColor="@color/text_primary"
-                        android:textSize="16sp"
-                        android:textStyle="bold" />
+                        android:fontFamily="sans-serif-medium"
+                        android:textSize="16sp" />
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -403,7 +416,7 @@
                         android:layout_width="0dp"
                         android:layout_height="52dp"
                         android:layout_weight="1"
-                        android:background="@drawable/btn_white"
+                        android:background="@drawable/btn_chip"
                         android:text="每秒 1 次点击"
                         android:textColor="@color/text_primary"
                         android:textSize="15sp" />
@@ -414,7 +427,7 @@
                         android:layout_height="52dp"
                         android:layout_marginStart="10dp"
                         android:layout_weight="1"
-                        android:background="@drawable/btn_white"
+                        android:background="@drawable/btn_chip"
                         android:text="每秒 10 次点击"
                         android:textColor="@color/text_primary"
                         android:textSize="15sp" />
@@ -430,7 +443,7 @@
                         android:layout_width="0dp"
                         android:layout_height="52dp"
                         android:layout_weight="1"
-                        android:background="@drawable/btn_white"
+                        android:background="@drawable/btn_chip"
                         android:text="每秒 20 次点击"
                         android:textColor="@color/text_primary"
                         android:textSize="15sp" />
@@ -441,7 +454,7 @@
                         android:layout_height="52dp"
                         android:layout_marginStart="10dp"
                         android:layout_weight="1"
-                        android:background="@drawable/btn_white"
+                        android:background="@drawable/btn_chip"
                         android:text="每 2 秒点击 1 次"
                         android:textColor="@color/text_primary"
                         android:textSize="15sp" />
@@ -457,7 +470,7 @@
                         android:layout_width="0dp"
                         android:layout_height="52dp"
                         android:layout_weight="1"
-                        android:background="@drawable/btn_white"
+                        android:background="@drawable/btn_chip"
                         android:text="每秒 30 次点击"
                         android:textColor="@color/text_primary"
                         android:textSize="15sp" />
@@ -468,7 +481,7 @@
                         android:layout_height="52dp"
                         android:layout_marginStart="10dp"
                         android:layout_weight="1"
-                        android:background="@drawable/btn_white"
+                        android:background="@drawable/btn_chip"
                         android:text="每 5 秒点击 1 次"
                         android:textColor="@color/text_primary"
                         android:textSize="15sp" />
@@ -478,7 +491,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="52dp"
                     android:layout_marginTop="10dp"
-                    android:background="@drawable/btn_white"
+                    android:background="@drawable/btn_chip"
                     android:text="每秒 50 次点击"
                     android:textColor="@color/text_primary"
                     android:textSize="15sp" />

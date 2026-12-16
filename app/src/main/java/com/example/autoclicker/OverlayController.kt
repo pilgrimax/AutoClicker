@@ -3,10 +3,8 @@ package com.example.autoclicker
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -15,7 +13,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
-import android.widget.TextView
+import android.widget.ImageButton
 import android.widget.Toast
 import kotlin.math.abs
 
@@ -39,8 +37,8 @@ object OverlayController {
 
     private var toolbarView: LinearLayout? = null
     private var toolbarParams: WindowManager.LayoutParams? = null
-    private var playButton: TextView? = null
-    private var hideButton: TextView? = null
+    private var playButton: ImageButton? = null
+    private var hideButton: ImageButton? = null
 
     /** 工具条显示/隐藏变化时回调（主界面同步「启动/关闭」按钮）。 */
     var onToolbarVisibilityChanged: ((Boolean) -> Unit)? = null
@@ -176,13 +174,9 @@ object OverlayController {
         val bar = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(app, 4), dp(app, 6), dp(app, 4), dp(app, 6))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(app, 14).toFloat()
-                setColor(0xE6FFFFFF.toInt())
-                setStroke(dp(app, 1), 0xFFD1D5DB.toInt())
-            }
+            setPadding(dp(app, 4), dp(app, 8), dp(app, 4), dp(app, 8))
+            setBackgroundResource(R.drawable.overlay_panel_bg)
+            elevation = dp(app, 6).toFloat()
         }
 
         val params = overlayParams(
@@ -193,25 +187,16 @@ object OverlayController {
             y = dp(app, 180)
         }
 
-        fun toolButton(symbol: String, desc: String): TextView =
-            TextView(app).apply {
-                text = symbol
-                contentDescription = desc
-                setTextColor(0xFF111827.toInt())
-                textSize = 20f
-                gravity = Gravity.CENTER
-                minWidth = dp(app, 44)
-                minHeight = dp(app, 44)
-                setPadding(dp(app, 6), dp(app, 6), dp(app, 6), dp(app, 6))
-            }
+        fun toolButton(iconRes: Int, desc: String): ImageButton =
+            UiStyle.iconButton(app, iconRes, desc)
 
-        val play = toolButton("▶", "开始/暂停")
-        val add = toolButton("＋", "添加点位")
-        val remove = toolButton("－", "删除点位")
-        val gear = toolButton("⚙", "设置")
-        val hide = toolButton("◎", "显示/隐藏标记")
-        val move = toolButton("✥", "移动工具条")
-        val close = toolButton("×", "关闭悬浮窗")
+        val play = toolButton(R.drawable.ic_play, "开始/暂停")
+        val add = toolButton(R.drawable.ic_plus, "添加点位")
+        val remove = toolButton(R.drawable.ic_minus, "删除点位")
+        val gear = toolButton(R.drawable.ic_settings, "设置")
+        val hide = toolButton(R.drawable.ic_eye, "显示/隐藏标记")
+        val move = toolButton(R.drawable.ic_drag, "移动工具条")
+        val close = toolButton(R.drawable.ic_close, "关闭悬浮窗")
 
         play.setOnClickListener { onPlayClicked() }
         add.setOnClickListener { onAddPointClicked() }
@@ -279,7 +264,7 @@ object OverlayController {
         }
         val config = Prefs.loadConfig(context)
         if (config.steps.isEmpty()) {
-            toast(context, "没有点位，先点 ＋ 添加一个")
+            toast(context, "没有点位，先点加号添加一个")
             return
         }
         service.startTask(config)
@@ -351,16 +336,21 @@ object OverlayController {
     }
 
     private fun applyPlayState(running: Boolean) {
-        playButton?.text = if (running) "❚❚" else "▶"
-        playButton?.setTextColor(
-            if (running) 0xFFC62828.toInt() else 0xFF111827.toInt()
+        playButton?.setImageResource(
+            if (running) R.drawable.ic_pause else R.drawable.ic_play
+        )
+        playButton?.setColorFilter(
+            if (running) UiStyle.DANGER else UiStyle.PRIMARY_DARK
         )
     }
 
     private fun syncHideButton() {
         val context = appContext ?: return
-        hideButton?.text = if (Prefs.getShowMarkers(context)) "◎" else "◌"
-        hideButton?.alpha = if (Prefs.getShowMarkers(context)) 1f else 0.45f
+        val showing = Prefs.getShowMarkers(context)
+        hideButton?.setColorFilter(
+            if (showing) UiStyle.ICON_TINT else UiStyle.TEXT_SECONDARY
+        )
+        hideButton?.alpha = if (showing) 1f else 0.45f
     }
 
     private fun toast(context: Context, message: String) {
@@ -372,7 +362,10 @@ object OverlayController {
         private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 3f * context.resources.displayMetrics.density
-            color = 0xFF111827.toInt()
+            color = UiStyle.PRIMARY_DARK
+        }
+        private val centerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xE6FFFFFF.toInt()
         }
         private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -380,7 +373,7 @@ object OverlayController {
             color = 0xCCFFFFFF.toInt()
         }
         private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF111827.toInt()
+            color = UiStyle.TEXT_PRIMARY
             textAlign = Paint.Align.CENTER
             textSize = 15f * context.resources.displayMetrics.density
             isFakeBoldText = true
@@ -391,10 +384,11 @@ object OverlayController {
             val cx = width / 2f
             val cy = height / 2f
             val radius = minOf(width, height) / 2f - ringPaint.strokeWidth
-            // 白色描边垫底，黑圈十字在亮/暗背景上都看得清
+            // 白色描边垫底 + 白色中心盘，绿圈十字在亮/暗背景上都看得清
             canvas.drawCircle(cx, cy, radius, haloPaint)
+            canvas.drawCircle(cx, cy, tickRadius(radius), centerPaint)
             canvas.drawCircle(cx, cy, radius, ringPaint)
-            val tick = radius * 0.45f
+            val tick = tickRadius(radius)
             canvas.drawLine(cx - radius, cy, cx - tick, cy, ringPaint)
             canvas.drawLine(cx + tick, cy, cx + radius, cy, ringPaint)
             canvas.drawLine(cx, cy - radius, cx, cy - tick, ringPaint)
@@ -402,6 +396,8 @@ object OverlayController {
             val baseline = cy - (textPaint.descent() + textPaint.ascent()) / 2f
             canvas.drawText(number.toString(), cx, baseline, textPaint)
         }
+
+        private fun tickRadius(radius: Float): Float = radius * 0.45f
     }
 
     /** 准星拖动：移动窗口，松手把中心坐标写回步骤并保存。 */
