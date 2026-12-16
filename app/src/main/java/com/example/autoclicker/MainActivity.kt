@@ -27,6 +27,8 @@ class MainActivity : Activity() {
     private lateinit var stepAdapter: StepAdapter
     private val log = StringBuilder()
     private var receiverRegistered = false
+    // 应用内更新进行中（检查或下载）时防重复点击
+    private var updateInProgress = false
     // reloadFromPrefs 程序化设置开关时抑制监听，避免误触发提示/跳转设置
     private var suppressSwitchListeners = false
 
@@ -194,6 +196,165 @@ class MainActivity : Activity() {
             AlarmScheduler.cancel(this)
             appendStatus("已取消定时任务")
         }
+
+        binding.versionText.text = "当前版本：${AppUpdater.currentVersionName(this)}"
+        binding.checkUpdateButton.setOnClickListener { checkForUpdate() }
+    }
+
+    /** 检查 GitHub 最新 Release；有新版弹窗确认后下载并会话安装。 */
+    private fun checkForUpdate() {
+        if (updateInProgress) return
+        updateInProgress = true
+        binding.checkUpdateButton.isEnabled = false
+        binding.updateStatus.text = "正在检查更新…"
+        Thread {
+            val result = AppUpdater.checkForUpdate(this)
+            runOnUiThread {
+                when (result) {
+                    is AppUpdater.CheckResult.UpToDate -> {
+                        finishUpdateFlow()
+                        val latest = result.latestTag?.let { "（仓库最新 $it）" } ?: ""
+                        binding.updateStatus.text =
+                            "已是最新版：当前 ${AppUpdater.currentVersionName(this)}$latest"
+                        toast("已是最新版")
+                    }
+                    is AppUpdater.CheckResult.Failed -> {
+                        finishUpdateFlow()
+                        binding.updateStatus.text = result.message
+                        toast(result.message)
+                    }
+                    is AppUpdater.CheckResult.UpdateAvailable -> {
+                        // 保持 updateInProgress，弹窗确认/取消后再释放
+                        showUpdateDialog(result.release)
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun showUpdateDialog(release: AppUpdater.ReleaseInfo) {
+        val sizeText = if (release.apkSizeBytes > 0) {
+            "，约 ${"%.1f".format(release.apkSizeBytes / 1024.0 / 1024.0)} MB"
+        } else {
+            ""
+        }
+        val notes = release.notes.take(500)
+        binding.updateStatus.text = "发现新版 ${release.tagName}$sizeText"
+        AlertDialog.Builder(this)
+            .setTitle("发现新版 ${release.tagName}")
+            .setMessage(
+                "当前版本 ${AppUpdater.currentVersionName(this)}，新版 ${release.versionName}$sizeText。" +
+                    if (notes.isNotBlank()) "\n\n更新说明：\n$notes" else ""
+            )
+            .setPositiveButton("下载并安装") { _, _ -> downloadAndInstall(release) }
+            .setNegativeButton("取消") { _, _ ->
+                finishUpdateFlow()
+                binding.updateStatus.text = "已取消更新（新版 ${release.tagName} 可用）"
+            }
+            .setOnCancelListener {
+                finishUpdateFlow()
+                binding.updateStatus.text = "已取消更新（新版 ${release.tagName} 可用）"
+            }
+            .show()
+    }
+
+    private fun downloadAndInstall(release: AppUpdater.ReleaseInfo) {
+        // 会话安装需要先允许本应用「安装未知应用」
+        if (!packageManager.canRequestPackageInstalls()) {
+            finishUpdateFlow()
+            binding.updateStatus.text =
+                "请先允许本应用安装未知应用，再点「检查更新」下载新版"
+            AlertDialog.Builder(this)
+                .setTitle("需要安装权限")
+                .setMessage(
+                    "应用内更新需要允许「任务自动点击器」安装未知应用。" +
+                        "点「去设置」打开系统页面并开启，回来再点「检查更新」即可。"
+                )
+                .setPositiveButton("去设置") { _, _ -> openInstallPermissionSettings() }
+                .setNegativeButton("取消", null)
+                .show()
+            return
+        }
+        binding.updateProgress.visibility = android.view.View.VISIBLE
+        binding.updateProgress.progress = 0
+        binding.updateStatus.text = "正在下载新版 ${release.tagName}…"
+        Thread {
+            try {
+                var lastPercent = -1
+                val apk = AppUpdater.downloadApk(this, release) { downloaded, total ->
+                    val percent = if (total > 0) {
+                        ((downloaded * 100) / total).toInt().coerceIn(0, 100)
+                    } else {
+                        -1
+                    }
+                    if (percent != lastPercent) {
+                        lastPercent = percent
+                        runOnUiThread {
+                            if (percent >= 0) {
+                                binding.updateProgress.isIndeterminate = false
+                                binding.updateProgress.progress = percent
+                                binding.updateStatus.text = "正在下载新版 ${release.tagName}… $percent%"
+                            } else {
+                                binding.updateProgress.isIndeterminate = true
+                                binding.updateStatus.text =
+                                    "正在下载新版 ${release.tagName}… 已下载 ${downloaded / 1024} KB"
+                            }
+                        }
+                    }
+                }
+                val verifyError = AppUpdater.verifyApk(this, apk)
+                if (verifyError != null) {
+                    runOnUiThread {
+                        finishUpdateFlow()
+                        binding.updateStatus.text = verifyError
+                        toast(verifyError)
+                    }
+                    return@Thread
+                }
+                val installError = AppUpdater.installApk(this, apk)
+                runOnUiThread {
+                    finishUpdateFlow()
+                    if (installError == null) {
+                        binding.updateStatus.text = "下载完成，请在系统弹窗中确认安装新版"
+                        appendStatus("新版 ${release.tagName} 已下载，等待系统安装确认")
+                    } else {
+                        binding.updateStatus.text = installError
+                        toast(installError)
+                    }
+                }
+            } catch (e: Exception) {
+                val message = e.message ?: "下载失败"
+                runOnUiThread {
+                    finishUpdateFlow()
+                    binding.updateStatus.text = message
+                    toast(message)
+                }
+            }
+        }.start()
+    }
+
+    private fun finishUpdateFlow() {
+        updateInProgress = false
+        binding.checkUpdateButton.isEnabled = true
+        binding.updateProgress.visibility = android.view.View.GONE
+        binding.updateProgress.isIndeterminate = false
+    }
+
+    private fun openInstallPermissionSettings() {
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES))
+            } catch (_: Exception) {
+                toast("请在系统设置中手动允许本应用安装未知应用")
+            }
+        }
     }
 
     /** 「启动」显示悬浮工具条+准星标记；「关闭」收起（同时停任务）。 */
@@ -251,7 +412,11 @@ class MainActivity : Activity() {
                     "部分国产 ROM 还要在系统管家允许「显示在其他应用上层」。\n\n" +
                     "7. 录制时目标应用为什么没反应？\n" +
                     "录制层会拦截触摸只做记录，不会传到目标应用（同类录制器通病）；" +
-                    "停止录制并保存后，点播放才会按轨迹和间隔回放。"
+                    "停止录制并保存后，点播放才会按轨迹和间隔回放。\n\n" +
+                    "8. 怎么更新到新版？\n" +
+                    "主界面「应用更新」点「检查更新」，有新版会下载并弹系统安装确认。" +
+                    "首次更新需按提示允许本应用「安装未知应用」。更新走系统会话安装，" +
+                    "不会触发受限设置，点位和脚本数据保留。"
             )
             .setPositiveButton("知道了", null)
             .show()
