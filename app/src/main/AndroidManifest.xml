@@ -36,6 +36,11 @@
             android:theme="@style/Theme.AutoClicker" />
 
         <activity
+            android:name=".RecorderActivity"
+            android:exported="false"
+            android:theme="@style/Theme.AutoClicker" />
+
+        <activity
             android:name=".PositionPickerActivity"
             android:exported="false"
             android:theme="@style/Theme.AutoClicker" />

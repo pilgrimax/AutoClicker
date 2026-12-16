@@ -53,6 +53,7 @@ object Prefs {
     private const val KEY_OFFSET_CORRECTION = "offset_correction"
     private const val KEY_STEPS = "steps"
     private const val KEY_SCHEDULED_AT = "scheduled_at"
+    private const val KEY_SCHEDULED_SCRIPT_ID = "scheduled_script_id"
     private const val KEY_SHOW_MARKERS = "show_markers"
     private const val KEY_CROSS_APP = "cross_app_support"
     private const val KEY_PROFILES = "profiles"
@@ -200,6 +201,20 @@ object Prefs {
         prefs(context).getBoolean(KEY_CROSS_APP, true)
 
     fun clearScheduledAt(context: Context) {
-        prefs(context).edit().remove(KEY_SCHEDULED_AT).apply()
+        prefs(context).edit()
+            .remove(KEY_SCHEDULED_AT)
+            .remove(KEY_SCHEDULED_SCRIPT_ID)
+            .apply()
     }
+
+    /**
+     * 定时任务要执行的录制脚本 id；0 表示执行点击器预设步骤。
+     * 与 scheduled_at 一起保存，闹钟触发和开机恢复时据此区分。
+     */
+    fun saveScheduledScriptId(context: Context, scriptId: Long) {
+        prefs(context).edit().putLong(KEY_SCHEDULED_SCRIPT_ID, scriptId).apply()
+    }
+
+    fun getScheduledScriptId(context: Context): Long =
+        prefs(context).getLong(KEY_SCHEDULED_SCRIPT_ID, 0L)
 }

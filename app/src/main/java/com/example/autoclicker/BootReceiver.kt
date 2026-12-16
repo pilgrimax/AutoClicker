@@ -13,7 +13,12 @@ class BootReceiver : BroadcastReceiver() {
         if (scheduledAt <= 0L) return
 
         if (scheduledAt > System.currentTimeMillis()) {
-            AlarmScheduler.scheduleAt(context, scheduledAt)
+            // 恢复时保留原任务类型（点击器步骤或录制脚本）
+            AlarmScheduler.scheduleAt(
+                context,
+                scheduledAt,
+                Prefs.getScheduledScriptId(context)
+            )
         } else {
             Prefs.clearScheduledAt(context)
         }

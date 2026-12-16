@@ -121,7 +121,7 @@ class MainActivity : Activity() {
         }
         binding.faqButton.setOnClickListener { showFaq() }
         binding.tabRecorder.setOnClickListener {
-            toast("录制器暂未开放，先用点击器吧")
+            startActivity(Intent(this, RecorderActivity::class.java))
         }
         binding.tabClicker.setOnClickListener { /* 已在点击器页 */ }
 
@@ -248,7 +248,10 @@ class MainActivity : Activity() {
                     "定时执行需要亮屏解锁，并把本应用加入电池优化白名单/允许自启动。\n\n" +
                     "6. 工具条在其他应用里不见了？\n" +
                     "确认「跨应用支持」已开启、悬浮窗权限没被系统收回；" +
-                    "部分国产 ROM 还要在系统管家允许「显示在其他应用上层」。"
+                    "部分国产 ROM 还要在系统管家允许「显示在其他应用上层」。\n\n" +
+                    "7. 录制时目标应用为什么没反应？\n" +
+                    "录制层会拦截触摸只做记录，不会传到目标应用（同类录制器通病）；" +
+                    "停止录制并保存后，点播放才会按轨迹和间隔回放。"
             )
             .setPositiveButton("知道了", null)
             .show()

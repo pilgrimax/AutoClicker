@@ -19,8 +19,14 @@ class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_RUN) return
 
+        // 先读任务类型再清除：scriptId 非 0 执行录制脚本，0 执行点击器步骤
+        val scriptId = Prefs.getScheduledScriptId(context)
         Prefs.clearScheduledAt(context)
         val service = AutoClickAccessibilityService.instance
+        if (scriptId != 0L) {
+            runScheduledScript(context, service, scriptId)
+            return
+        }
         val config = Prefs.loadConfig(context)
         if (service != null && config.steps.isNotEmpty()) {
             // RTC_WAKEUP only wakes the CPU for onReceive; keep it awake
@@ -45,6 +51,41 @@ class AlarmReceiver : BroadcastReceiver() {
                 "辅助功能服务未运行",
                 "请先开启本应用的辅助功能服务，定时任务才能执行。"
             )
+        }
+    }
+
+    private fun runScheduledScript(
+        context: Context,
+        service: AutoClickAccessibilityService?,
+        scriptId: Long
+    ) {
+        val script = ScriptStore.findScript(context, scriptId)
+        when {
+            service == null -> showNotification(
+                context,
+                "辅助功能服务未运行",
+                "请先开启本应用的辅助功能服务，定时脚本才能执行。"
+            )
+            script == null -> showNotification(
+                context,
+                "定时脚本不存在",
+                "定时任务要执行的录制脚本已被删除，请重新设置定时。"
+            )
+            script.actions.isEmpty() -> showNotification(
+                context,
+                "脚本没有动作",
+                "定时脚本「${script.name}」还没有录制动作，请先录制。"
+            )
+            else -> {
+                val powerManager =
+                    context.getSystemService(PowerManager::class.java)
+                val wakeLock = powerManager.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "AutoClicker:alarm"
+                )
+                wakeLock.acquire(10_000L)
+                service.startScript(script)
+            }
         }
     }
 

@@ -15,7 +15,11 @@ object AlarmScheduler {
         return alarmManager.canScheduleExactAlarms()
     }
 
-    fun scheduleAt(context: Context, time: Long): Boolean {
+    /**
+     * 设置单次定时。scriptId = 0 执行点击器预设步骤，
+     * 非 0 执行该录制脚本。同一时刻只保留一个定时任务。
+     */
+    fun scheduleAt(context: Context, time: Long, scriptId: Long = 0L): Boolean {
         if (!canScheduleExact(context)) return false
 
         val alarmManager = context.getSystemService(AlarmManager::class.java)
@@ -35,6 +39,7 @@ object AlarmScheduler {
             pendingIntent
         )
         Prefs.saveScheduledAt(context, time)
+        Prefs.saveScheduledScriptId(context, scriptId)
         return true
     }
 

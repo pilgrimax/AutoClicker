@@ -160,6 +160,10 @@ object OverlayController {
 
     /** 显示工具条并刷新标记。无权限或添加失败返回 false，调用方负责提示。 */
     fun showToolbar(context: Context): Boolean {
+        // 与录制悬浮窗互斥，避免两套标记/窗口互相干扰
+        if (RecorderController.isPanelShowing) {
+            RecorderController.hidePanel()
+        }
         if (toolbarView != null) {
             syncPlayButton()
             refreshMarkers(context)
