@@ -12,6 +12,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.zip.ZipFile
 
 /**
  * 应用内更新：检查 GitHub 仓库 pilgrimax/AutoClicker 的最新 Release，
@@ -21,8 +22,10 @@ import java.net.URL
  * 「受限设置」标记，辅助功能等敏感权限可继续开启。
  *
  * 发布约定（见 README「发布新版」）：
- * - Release 的 tag 形如 v1.6（可带 v 前缀），与 versionName 对应；
- * - Release 附件中至少有一个 .apk 文件（不要只传 Actions 的 zip 产物）；
+ * - Release 的 tag 形如 v1.6.1（可带 v 前缀），与 versionName 对应；
+ * - Release 附件中至少有一个 .apk，或一个内含 .apk 的 .zip
+ *   （可直接上传 GitHub Actions 的 artifact zip，内含 app-debug.apk）；
+ *   同时有两者时优先下载 .apk；
  * - APK 必须与已安装版本同签名，否则系统会拒绝覆盖安装。
  */
 object AppUpdater {
@@ -46,12 +49,15 @@ object AppUpdater {
         val tagName: String,
         val versionName: String,
         val notes: String,
-        val apkUrl: String,
-        val apkName: String,
-        val apkSizeBytes: Long
+        /** 选中的 Release 附件下载地址（.apk，或内含 .apk 的 .zip）。 */
+        val assetUrl: String,
+        val assetName: String,
+        val assetSizeBytes: Long,
+        /** true 表示附件是 zip，下载后需先解压出其中的 APK。 */
+        val isZipArchive: Boolean
     )
 
-    /** 当前已安装版本号，如 "1.6"。取不到时返回 "未知"。 */
+    /** 当前已安装版本号，如 "1.6.1"。取不到时返回 "未知"。 */
     fun currentVersionName(context: Context): String {
         return try {
             packageInfo(context).versionName ?: "未知"
@@ -107,14 +113,18 @@ object AppUpdater {
             if (compareVersions(latestVersion, current) <= 0) {
                 return CheckResult.UpToDate(tag)
             }
-            // 在附件里找 .apk；多个时取体积最大的（通常是完整包）
+            // 在附件里优先找 .apk，没有再找内含 APK 的 .zip
+            // （如直接上传的 Actions artifact）；同类多个时取体积最大的。
             val assets = json.optJSONArray("assets")
-            var best: ReleaseInfo? = null
+            var bestApk: ReleaseInfo? = null
+            var bestZip: ReleaseInfo? = null
             if (assets != null) {
                 for (i in 0 until assets.length()) {
                     val asset = assets.optJSONObject(i) ?: continue
                     val name = asset.optString("name")
-                    if (!name.endsWith(".apk", ignoreCase = true)) continue
+                    val isApk = name.endsWith(".apk", ignoreCase = true)
+                    val isZip = name.endsWith(".zip", ignoreCase = true)
+                    if (!isApk && !isZip) continue
                     val url = asset.optString("browser_download_url")
                     if (url.isEmpty()) continue
                     val size = asset.optLong("size", -1L)
@@ -122,17 +132,24 @@ object AppUpdater {
                         tagName = tag,
                         versionName = latestVersion,
                         notes = json.optString("body").trim(),
-                        apkUrl = url,
-                        apkName = name,
-                        apkSizeBytes = size
+                        assetUrl = url,
+                        assetName = name,
+                        assetSizeBytes = size,
+                        isZipArchive = isZip
                     )
-                    if (best == null || size > best.apkSizeBytes) {
-                        best = candidate
+                    if (isApk) {
+                        if (bestApk == null || size > bestApk.assetSizeBytes) {
+                            bestApk = candidate
+                        }
+                    } else if (bestZip == null || size > bestZip.assetSizeBytes) {
+                        bestZip = candidate
                     }
                 }
             }
-            val release = best
-                ?: return CheckResult.Failed("发现新版 $tag，但 Release 里没有 APK 附件，无法下载")
+            val release = bestApk ?: bestZip
+                ?: return CheckResult.Failed(
+                    "发现新版 $tag，但 Release 里没有 APK 或 zip 附件，无法下载"
+                )
             return CheckResult.UpdateAvailable(release)
         } catch (e: Exception) {
             return CheckResult.Failed("检查更新失败：${e.message ?: e.javaClass.simpleName}（请确认网络能访问 GitHub）")
@@ -142,7 +159,9 @@ object AppUpdater {
     }
 
     /**
-     * 同步下载 APK 到应用缓存目录（必须在子线程调用）。
+     * 同步下载更新包到应用缓存目录（必须在子线程调用）。
+     * 附件是 .apk 时直接保存；是 .zip（如 Actions artifact）时下载后
+     * 解压出其中的 .apk。最终都返回可供校验/安装的 APK 文件。
      * onProgress(已下载字节, 总字节)；总字节未知时为 -1。
      * 成功返回文件，失败抛异常（message 可直接展示）。
      */
@@ -153,10 +172,16 @@ object AppUpdater {
     ): File {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         val target = File(dir, "AutoClicker-${release.versionName}.apk")
-        val temp = File(dir, target.name + ".part")
-        if (temp.exists()) temp.delete()
+        val assetTemp = File(
+            dir,
+            "AutoClicker-${release.versionName}." +
+                (if (release.isZipArchive) "zip" else "apk") + ".part"
+        )
+        val apkTemp = File(dir, target.name + ".part")
+        assetTemp.delete()
+        apkTemp.delete()
 
-        val connection = openConnection(release.apkUrl)
+        val connection = openConnection(release.assetUrl)
         try {
             val code = connection.responseCode
             if (code != HttpURLConnection.HTTP_OK) {
@@ -165,11 +190,11 @@ object AppUpdater {
             val total = if (connection.contentLengthLong > 0) {
                 connection.contentLengthLong
             } else {
-                release.apkSizeBytes
+                release.assetSizeBytes
             }
             var downloaded = 0L
             connection.inputStream.use { input ->
-                FileOutputStream(temp).use { output ->
+                FileOutputStream(assetTemp).use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
                         val read = input.read(buffer)
@@ -187,18 +212,76 @@ object AppUpdater {
             if (total > 0 && downloaded < total) {
                 throw IllegalStateException("下载不完整（$downloaded/$total 字节），请重试")
             }
+
+            if (release.isZipArchive) {
+                extractApkFromZip(assetTemp, apkTemp)
+            } else if (!assetTemp.renameTo(apkTemp)) {
+                assetTemp.copyTo(apkTemp, overwrite = true)
+            }
             if (target.exists()) target.delete()
-            if (!temp.renameTo(target)) {
-                temp.copyTo(target, overwrite = true)
-                temp.delete()
+            if (!apkTemp.renameTo(target)) {
+                apkTemp.copyTo(target, overwrite = true)
             }
             return target
         } catch (e: Exception) {
-            temp.delete()
             if (e is IllegalStateException) throw e
             throw IllegalStateException("下载失败：${e.message ?: e.javaClass.simpleName}")
         } finally {
             connection.disconnect()
+            assetTemp.delete()
+            apkTemp.delete()
+        }
+    }
+
+    /**
+     * 从 zip 中解压 APK 到 [output]：优先取名为 app-debug.apk 的条目
+     * （Actions artifact 的固定产物名），否则取体积最大的 .apk 条目。
+     * 输出文件名由调用方固定，不使用条目路径，避免 zip 路径穿越；
+     * 解压大小设上限，防止异常压缩包撑爆缓存。
+     */
+    private fun extractApkFromZip(zip: File, output: File) {
+        val maxApkBytes = 200L * 1024 * 1024
+        try {
+            ZipFile(zip).use { zipFile ->
+                val apkEntries = zipFile.entries().toList().filter { entry ->
+                    !entry.isDirectory &&
+                        entry.name.endsWith(".apk", ignoreCase = true)
+                }
+                val entry = apkEntries.firstOrNull {
+                    it.name.substringAfterLast('/').equals("app-debug.apk", ignoreCase = true)
+                } ?: apkEntries.maxByOrNull { it.size }
+                    ?: throw IllegalStateException("下载的 zip 里没有 APK 文件，无法更新")
+                if (entry.size > maxApkBytes) {
+                    throw IllegalStateException("zip 里的 APK 过大，已取消更新")
+                }
+                var extracted = 0L
+                zipFile.getInputStream(entry).use { input ->
+                    FileOutputStream(output).use { out ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            extracted += read
+                            if (extracted > maxApkBytes) {
+                                throw IllegalStateException("zip 里的 APK 过大，已取消更新")
+                            }
+                            out.write(buffer, 0, read)
+                        }
+                        out.flush()
+                    }
+                }
+                if (extracted <= 0L) {
+                    throw IllegalStateException("zip 里的 APK 为空，无法更新")
+                }
+            }
+        } catch (e: IllegalStateException) {
+            output.delete()
+            throw e
+        } catch (e: Exception) {
+            output.delete()
+            throw IllegalStateException(
+                "解压更新包失败：${e.message ?: e.javaClass.simpleName}，请重试"
+            )
         }
     }
 
@@ -290,7 +373,7 @@ object AppUpdater {
         return connection
     }
 
-    /** 比较形如 1.6 / 1.6.1 的版本号；a>b 返回正数，相等 0，a<b 负数。非数字段按 0 处理。 */
+    /** 比较形如 1.6.1 / 1.7 的版本号；a>b 返回正数，相等 0，a<b 负数。非数字段按 0 处理。 */
     fun compareVersions(a: String, b: String): Int {
         val partsA = a.split(".")
         val partsB = b.split(".")

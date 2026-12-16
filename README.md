@@ -6,7 +6,7 @@
 仅用于你自己的设备、你有权使用的应用和合法任务。本应用不做隐藏运行、
 验证码/滑块/风控绕过，也不用于抢票。
 
-## 功能（1.6 版）
+## 功能（1.6.1 版）
 
 界面与交互参考常见自动点击器的结构（绿色顶栏 + 大启动按钮 + 竖排悬浮
 工具条 + 编号十字准星），无广告、无第三方商标素材。1.5 版统一视觉：
@@ -34,9 +34,11 @@
 - 单次定时开始：精确闹钟触发；设定时间已过自动顺延到第二天同一时间；
   设备重启后自动恢复未到期的定时任务；可取消定时
 - 配置自动保存，下次打开恢复
-- 应用内更新（1.6 新增）：主界面「应用更新」卡片显示当前版本，点
-  「检查更新」查询 GitHub 仓库 pilgrimax/AutoClicker 的最新 Release，
-  有新版时弹窗确认后下载 APK 附件，并通过 PackageInstaller 会话安装
+- 应用内更新（1.6 新增，1.6.1 支持 zip 附件）：主界面「应用更新」
+  卡片显示当前版本，点「检查更新」查询 GitHub 仓库
+  pilgrimax/AutoClicker 的最新 Release，有新版时弹窗确认后下载附件
+  （优先 .apk，没有则下载内含 APK 的 .zip 并自动解压），
+  再通过 PackageInstaller 会话安装
   （与 SAI 等安装器相同路径，不会触发「受限设置」，点位/脚本数据保留）；
   检查中、下载进度、无新版、失败原因都有明确提示；下载后会校验包名
   与版本再发起安装，系统弹安装确认后点确认即可。首次更新需按提示
@@ -117,24 +119,28 @@
 
 ## 应用内更新与发布新版（维护者）
 
-应用内更新读的是 GitHub Release，不是 Actions 产物：App 请求
+应用内更新读的是 GitHub Release：App 请求
 `https://api.github.com/repos/pilgrimax/AutoClicker/releases/latest`，
-取 `tag_name` 与当前 versionName 比较，在 Release 附件里找 `.apk`
-文件下载后会话安装。所以每发一版，除了打包，还必须建 Release 并
-上传 APK 本体（Actions 的 `app-debug-apk` 是 zip，解压出 APK 再传，
-不要把 zip 直接传到 Release，App 只认 .apk 附件）。
+取 `tag_name` 与当前 versionName 比较，在 Release 附件里优先找 `.apk`
+文件，没有 .apk 时找 `.zip`，下载后解压出其中的 APK（优先名为
+`app-debug.apk` 的条目，否则取体积最大的 .apk 条目），校验包名与
+版本后会话安装。所以每发一版，除了打包，还必须建 Release 并上传
+APK 本体，或直接上传 Actions 下载的 artifact zip（内含
+`app-debug.apk`），不用再手动解压。
 
 手动发布流程（当前 workflow 只打包上传 artifact，不自动建 Release）：
 
 1. 改 `app/build.gradle.kts` 的 versionCode（必须递增）和 versionName，
-   推送后等 Actions 打包成功，下载 artifact 并解压得到 APK。
+   推送后等 Actions 打包成功，下载 artifact zip（或解压得到 APK）。
 2. 在仓库 **Releases** 页点 **Draft a new release**：
-   - Tag 填 `v版本号`，与 versionName 一致，如 versionName 1.6 就填 `v1.6`
-     （App 会去掉 v 前缀后按数字段比较；tag 版本必须大于已安装版本，
-     否则 App 会提示已是最新版）；
-   - 标题随意，建议 `v1.6`；说明里写更新内容，App 弹窗会展示前 500 字；
-   - 附件上传 APK 文件本身（文件名随意，以 .apk 结尾即可，
-     如 `AutoClicker-v1.6.apk`；多个 .apk 时 App 取体积最大的）；
+   - Tag 填 `v版本号`，与 versionName 一致，如 versionName 1.6.1 就填
+     `v1.6.1`（App 会去掉 v 前缀后按数字段比较；tag 版本必须大于
+     已安装版本，否则 App 会提示已是最新版）；
+   - 标题随意，建议 `v1.6.1`；说明里写更新内容，App 弹窗会展示前 500 字；
+   - 附件二选一：直接上传 Actions 的 artifact zip（文件名随意，
+     以 .zip 结尾即可，zip 里须含 .apk），或上传 APK 文件本身
+     （如 `AutoClicker-v1.6.1.apk`）。同时传了 .apk 和 .zip 时
+     App 优先下载 .apk；同类多个时取体积最大的；
    - 不要勾选 pre-release（`releases/latest` 接口不返回预发布版）。
 3. 发布后，旧版 App 点「检查更新」即可发现并下载安装新版。
 
@@ -192,6 +198,7 @@ release 签名：本地生成 keystore，把它 base64 存入仓库 Secrets，
 - debug 包使用调试签名，只能自己测试安装，不能上架应用商店；
   正式分发需配置 release 签名。
 - 应用内更新依赖能访问 GitHub（api.github.com 与附件下载域名），
-  网络不通时检查/下载会失败并提示原因；未建 Release 或 Release 里
-  没有 .apk 附件时也无法更新（见「应用内更新与发布新版」）。
+  网络不通时检查/下载会失败并提示原因；未建 Release，或 Release 里
+  没有 .apk / 内含 APK 的 .zip 附件时也无法更新
+  （见「应用内更新与发布新版」）。
   更新包与已安装版本签名不一致时系统拒绝覆盖安装，需卸载重装。

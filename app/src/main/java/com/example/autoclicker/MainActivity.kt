@@ -233,8 +233,8 @@ class MainActivity : Activity() {
     }
 
     private fun showUpdateDialog(release: AppUpdater.ReleaseInfo) {
-        val sizeText = if (release.apkSizeBytes > 0) {
-            "，约 ${"%.1f".format(release.apkSizeBytes / 1024.0 / 1024.0)} MB"
+        val sizeText = if (release.assetSizeBytes > 0) {
+            "，约 ${"%.1f".format(release.assetSizeBytes / 1024.0 / 1024.0)} MB"
         } else {
             ""
         }
