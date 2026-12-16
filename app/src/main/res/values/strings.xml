@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">任务自动点击器</string>
+    <string name="accessibility_service_description">用于执行用户预设的点击任务。请仅在需要时开启，并可随时停止。</string>
+</resources>
