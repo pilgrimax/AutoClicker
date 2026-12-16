@@ -46,7 +46,8 @@ object RecorderController {
     private var panelParams: WindowManager.LayoutParams? = null
     private var titleText: TextView? = null
     private var statusText: TextView? = null
-    private var actionsText: TextView? = null
+    private var actionsList: LinearLayout? = null
+    private var actionsScroll: ScrollView? = null
     private var recordButton: TextView? = null
     private var playButton: TextView? = null
     private var hideButton: TextView? = null
@@ -187,11 +188,15 @@ object RecorderController {
             textSize = 13f
             setTextColor(0xFF374151.toInt())
         }
-        val actions = TextView(app).apply {
-            textSize = 12f
-            setTextColor(0xFF6B7280.toInt())
-            maxLines = 8
-            ellipsize = android.text.TextUtils.TruncateAt.END
+        val actions = LinearLayout(app).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val actionsScroll = ScrollView(app).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(app, 176)
+            )
+            addView(actions)
         }
         val rightColumn = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
@@ -202,7 +207,7 @@ object RecorderController {
                 1f
             )
             addView(status)
-            addView(actions)
+            addView(actionsScroll)
         }
 
         val body = LinearLayout(app).apply {
@@ -250,7 +255,8 @@ object RecorderController {
             panelParams = params
             titleText = title
             statusText = status
-            actionsText = actions
+            actionsList = actions
+            actionsScroll = actionsScroll
             recordButton = record
             playButton = play
             hideButton = hide
@@ -283,7 +289,8 @@ object RecorderController {
         panelParams = null
         titleText = null
         statusText = null
-        actionsText = null
+        actionsList = null
+        actionsScroll = null
         recordButton = null
         playButton = null
         hideButton = null
@@ -335,19 +342,62 @@ object RecorderController {
         if (status != null) {
             statusText?.text = status
         }
-        actionsText?.text = if (current.actions.isEmpty()) {
-            "暂无动作"
-        } else {
-            current.actions.mapIndexed { index, action ->
-                val first = action.points.first()
-                val kind = if (action.isSwipe) "滑动" else "点击"
-                "${index + 1}. $kind (${first.x}, ${first.y}) ${action.durationMs}MS"
-            }.joinToString("\n")
-        }
+        refreshActionRows(current)
         recordButton?.text = if (recording) "■" else "●"
         hideButton?.text = if (markersVisible) "◎" else "◌"
         hideButton?.alpha = if (markersVisible) 1f else 0.45f
         applyPlayState(AutoClickAccessibilityService.instance?.isRunning == true)
+    }
+
+    /** 动作列表逐行渲染：每行右侧 × 删除该动作（录制中/停止后均可）。 */
+    private fun refreshActionRows(current: RecordScript) {
+        val list = actionsList ?: return
+        val context = appContext ?: return
+        actionsScroll?.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            dp(context, (current.actions.size.coerceIn(1, 5)) * 36)
+        )
+        list.removeAllViews()
+        if (current.actions.isEmpty()) {
+            list.addView(TextView(context).apply {
+                text = "暂无动作"
+                textSize = 12f
+                setTextColor(0xFF6B7280.toInt())
+            })
+            return
+        }
+        current.actions.forEachIndexed { index, action ->
+            val first = action.points.first()
+            val kind = if (action.isSwipe) "滑动" else "点击"
+            val label = TextView(context).apply {
+                text = "${index + 1}. $kind (${first.x}, ${first.y}) ${action.durationMs}MS"
+                textSize = 12f
+                setTextColor(0xFF6B7280.toInt())
+                isSingleLine = true
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(
+                    0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f
+                )
+            }
+            val delete = TextView(context).apply {
+                text = "×"
+                contentDescription = "删除动作 ${index + 1}"
+                textSize = 18f
+                setTextColor(0xFFC62828.toInt())
+                gravity = Gravity.CENTER
+                minWidth = dp(context, 36)
+                minHeight = dp(context, 36)
+                setOnClickListener { removeActionAt(index) }
+            }
+            list.addView(LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(label)
+                addView(delete)
+            })
+        }
     }
 
     // ---------- 录制 ----------
@@ -493,15 +543,50 @@ object RecorderController {
     }
 
     private fun removeLastAction() {
-        val context = appContext ?: return
-        if (recording) return
         val current = script ?: return
         if (current.actions.isEmpty()) {
-            toast(context, "没有可删除的动作")
+            appContext?.let { toast(it, "没有可删除的动作") }
             return
         }
-        script = current.copy(actions = current.actions.dropLast(1))
-        markDirty("已删除最后一个动作，剩余 ${script?.actions?.size ?: 0} 个")
+        removeActionAt(current.actions.lastIndex)
+    }
+
+    /**
+     * 删除单个动作（录制中和停止后均可，录制窗在录制层之上可点）。
+     * 间隔处理：被删动作的等待间隔 + 自身时长并入下一个动作的等待，
+     * 保持其余动作的相对节奏不变；删的是第一个动作时，新的第一个
+     * 动作等待清零（回放立即开始）；删最后一个则无并入对象。
+     */
+    private fun removeActionAt(index: Int) {
+        val current = script ?: return
+        if (index !in current.actions.indices) return
+        if (!recording &&
+            AutoClickAccessibilityService.instance?.isRunning == true
+        ) {
+            appContext?.let { toast(it, "回放中，先停止再删除动作") }
+            return
+        }
+        val removed = current.actions[index]
+        val actions = current.actions.toMutableList()
+        actions.removeAt(index)
+        if (actions.isNotEmpty() && index == 0) {
+            actions[0] = actions[0].copy(delayBeforeMs = 0L)
+        } else if (index in actions.indices) {
+            val next = actions[index]
+            actions[index] = next.copy(
+                delayBeforeMs = (next.delayBeforeMs +
+                    removed.delayBeforeMs + removed.durationMs)
+                    .coerceAtMost(3_600_000L)
+            )
+        }
+        script = current.copy(actions = actions)
+        val prefix = if (recording) "录制中：" else ""
+        markDirty(
+            "${prefix}已删除动作 ${index + 1}，剩余 ${actions.size} 个" +
+                if (recording) "，点 ■ 停止" else "，点 💾 保存"
+        )
+        // 录制中刷新捕获层上的编号/轨迹；停止后刷新编号标记
+        captureView?.invalidate()
         refreshMarkers()
     }
 
