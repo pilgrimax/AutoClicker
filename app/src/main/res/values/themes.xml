@@ -35,16 +35,16 @@
         <item name="android:textSize">15sp</item>
     </style>
 
-    <style name="TextAppearance.AutoClicker.Title">
+    <style name="TextAppearance.AutoClicker.Title" parent="android:TextAppearance.Material">
         <item name="android:textColor">@color/text_primary</item>
         <item name="android:textSize">17sp</item>
         <item name="android:fontFamily">sans-serif-medium</item>
     </style>
-    <style name="TextAppearance.AutoClicker.Body">
+    <style name="TextAppearance.AutoClicker.Body" parent="android:TextAppearance.Material">
         <item name="android:textColor">@color/text_primary</item>
         <item name="android:textSize">15sp</item>
     </style>
-    <style name="TextAppearance.AutoClicker.Secondary">
+    <style name="TextAppearance.AutoClicker.Secondary" parent="android:TextAppearance.Material">
         <item name="android:textColor">@color/text_secondary</item>
         <item name="android:textSize">13sp</item>
         <item name="android:lineSpacingMultiplier">1.18</item>
