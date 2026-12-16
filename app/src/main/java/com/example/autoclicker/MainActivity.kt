@@ -2,6 +2,7 @@ package com.example.autoclicker
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -26,6 +27,8 @@ class MainActivity : Activity() {
     private lateinit var stepAdapter: StepAdapter
     private val log = StringBuilder()
     private var receiverRegistered = false
+    // reloadFromPrefs 程序化设置开关时抑制监听，避免误触发提示/跳转设置
+    private var suppressSwitchListeners = false
 
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -43,25 +46,37 @@ class MainActivity : Activity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        loadSavedConfig()
         setupStepList()
         setupButtons()
+        reloadFromPrefs()
         requestNotificationPermissionIfNeeded()
         registerStatusReceiver()
+        // 工具条在悬浮层被 × 关闭时，同步主界面「启动/关闭」按钮
+        OverlayController.onToolbarVisibilityChanged = { showing ->
+            runOnUiThread { updateLaunchButton(showing) }
+        }
+        updateLaunchButton(OverlayController.isToolbarShowing)
+    }
+
+    /** 从已保存配置刷新步骤列表、参数摘要和各状态行。 */
+    private fun reloadFromPrefs() {
+        val config = Prefs.loadConfig(this)
+        steps.clear()
+        steps.addAll(config.steps)
+        if (::stepAdapter.isInitialized) {
+            stepAdapter.notifyDataSetChanged()
+        }
+        binding.paramsSummary.text =
+            "当前参数：周期 ${config.intervalMs}MS · 触摸 ${config.durationMs}MS · " +
+                "执行 ${if (config.loopCount == 0) "无限" else config.loopCount.toString()} 次 · " +
+                "随机距离 ${config.randomRadiusPx}PX（在「设置」里修改）"
+        suppressSwitchListeners = true
+        binding.showMarkersCheckbox.isChecked = Prefs.getShowMarkers(this)
+        binding.crossAppSwitch.isChecked = Prefs.getCrossApp(this)
+        suppressSwitchListeners = false
         updateAccessibilityStatus()
         updateScheduleStatus()
         updateOverlayStatus()
-    }
-
-    private fun loadSavedConfig() {
-        val config = Prefs.loadConfig(this)
-        binding.intervalInput.setText(config.intervalMs.toString())
-        binding.durationInput.setText(config.durationMs.toString())
-        binding.loopInput.setText(config.loopCount.toString())
-        binding.radiusInput.setText(formatFloat(config.randomRadiusDp))
-        steps.clear()
-        steps.addAll(config.steps)
-        binding.showMarkersCheckbox.isChecked = Prefs.getShowMarkers(this)
     }
 
     private fun setupStepList() {
@@ -93,6 +108,32 @@ class MainActivity : Activity() {
     }
 
     private fun setupButtons() {
+        binding.launchButton.setOnClickListener { toggleLaunch() }
+
+        binding.settingsButton.setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
+        binding.menuButton.setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
+        binding.archiveButton.setOnClickListener {
+            startActivity(Intent(this, ArchiveActivity::class.java))
+        }
+        binding.faqButton.setOnClickListener { showFaq() }
+        binding.tabRecorder.setOnClickListener {
+            toast("录制器暂未开放，先用点击器吧")
+        }
+        binding.tabClicker.setOnClickListener { /* 已在点击器页 */ }
+
+        binding.crossAppSwitch.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressSwitchListeners) return@setOnCheckedChangeListener
+            Prefs.saveCrossApp(this, isChecked)
+            appendStatus(
+                if (isChecked) "跨应用支持已开启：悬浮工具条在其他应用上方保持显示"
+                else "跨应用支持已关闭"
+            )
+        }
+
         binding.enableAccessibilityButton.setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
@@ -110,6 +151,10 @@ class MainActivity : Activity() {
             }
         }
 
+        binding.overlayPermissionButton.setOnClickListener {
+            openOverlayPermissionSettings()
+        }
+
         binding.addStepButton.setOnClickListener {
             val intent = Intent(this, PositionPickerActivity::class.java)
             startActivityForResult(intent, REQUEST_PICK_POSITION)
@@ -122,9 +167,17 @@ class MainActivity : Activity() {
             appendStatus("已清空全部步骤")
         }
 
-        binding.startButton.setOnClickListener {
-            startTask()
+        binding.showMarkersCheckbox.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressSwitchListeners) return@setOnCheckedChangeListener
+            Prefs.saveShowMarkers(this, isChecked)
+            if (isChecked && !OverlayController.canDrawOverlays(this)) {
+                toast("显示点位标记需要悬浮窗权限")
+                openOverlayPermissionSettings()
+            }
+            OverlayController.refreshMarkers(this)
         }
+
+        binding.startButton.setOnClickListener { startTaskInApp() }
 
         binding.stopButton.setOnClickListener {
             val service = AutoClickAccessibilityService.instance
@@ -135,26 +188,7 @@ class MainActivity : Activity() {
             }
         }
 
-        binding.overlayPermissionButton.setOnClickListener {
-            openOverlayPermissionSettings()
-        }
-
-        binding.toggleOverlayButton.setOnClickListener {
-            toggleOverlayControl()
-        }
-
-        binding.showMarkersCheckbox.setOnCheckedChangeListener { _, isChecked ->
-            Prefs.saveShowMarkers(this, isChecked)
-            if (isChecked && !OverlayController.canDrawOverlays(this)) {
-                toast("显示点位标记需要悬浮窗权限")
-                openOverlayPermissionSettings()
-            }
-            OverlayController.refreshMarkers(this)
-        }
-
-        binding.scheduleButton.setOnClickListener {
-            scheduleTask()
-        }
+        binding.scheduleButton.setOnClickListener { scheduleTask() }
 
         binding.cancelScheduleButton.setOnClickListener {
             AlarmScheduler.cancel(this)
@@ -162,26 +196,80 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun startTask() {
+    /** 「启动」显示悬浮工具条+准星标记；「关闭」收起（同时停任务）。 */
+    private fun toggleLaunch() {
+        if (OverlayController.isToolbarShowing) {
+            AutoClickAccessibilityService.instance?.stopTask()
+            OverlayController.hideToolbar()
+            appendStatus("悬浮工具条已关闭")
+            return
+        }
         if (!isAccessibilityEnabled()) {
             toast("请先开启辅助功能权限")
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             return
         }
+        if (!OverlayController.canDrawOverlays(this)) {
+            toast("启动悬浮工具条需要先授予悬浮窗权限")
+            openOverlayPermissionSettings()
+            return
+        }
+        if (OverlayController.showToolbar(this)) {
+            appendStatus("悬浮工具条已显示：＋ 添加点位，拖动准星定位，▶ 开始执行")
+        } else {
+            toast("悬浮工具条显示失败，请检查悬浮窗权限")
+        }
+        updateLaunchButton(OverlayController.isToolbarShowing)
+    }
 
-        val config = saveCurrentConfig()
-        normalizeInputs(config)
+    private fun updateLaunchButton(showing: Boolean) {
+        binding.launchButton.text = if (showing) "关闭" else "启动"
+        binding.launchButton.setBackgroundResource(
+            if (showing) R.drawable.btn_red else R.drawable.btn_green
+        )
+    }
+
+    private fun showFaq() {
+        AlertDialog.Builder(this)
+            .setTitle("常见问题")
+            .setMessage(
+                "1. 点「启动」没反应？\n" +
+                    "先确认辅助功能已开启、悬浮窗权限已授予（本页「权限」区有状态和入口）。\n\n" +
+                    "2. 辅助功能开关是灰的？\n" +
+                    "侧载应用受「受限设置」限制：系统设置 → 应用 → 任务自动点击器 → " +
+                    "权限管理 → 右上角菜单 →「允许应用获取权限」，再回辅助功能开启。\n\n" +
+                    "3. 怎么添加和调整点位？\n" +
+                    "启动后点工具条的 ＋ 增加编号准星，拖动准星到目标位置松手即保存；" +
+                    "－ 删除最后一个点位；◎ 显示/隐藏标记；✥ 拖动工具条。\n\n" +
+                    "4. 点位点不准？\n" +
+                    "坐标是屏幕绝对坐标，横竖屏切换或改显示大小后要重新拖准星定位；" +
+                    "随机距离设为 0 可精确点击。\n\n" +
+                    "5. 定时到点没执行？\n" +
+                    "定时执行需要亮屏解锁，并把本应用加入电池优化白名单/允许自启动。\n\n" +
+                    "6. 工具条在其他应用里不见了？\n" +
+                    "确认「跨应用支持」已开启、悬浮窗权限没被系统收回；" +
+                    "部分国产 ROM 还要在系统管家允许「显示在其他应用上层」。"
+            )
+            .setPositiveButton("知道了", null)
+            .show()
+    }
+
+    private fun startTaskInApp() {
+        if (!isAccessibilityEnabled()) {
+            toast("请先开启辅助功能权限")
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            return
+        }
+        val config = Prefs.loadConfig(this)
         if (config.steps.isEmpty()) {
             toast("请先添加至少一个点击步骤")
             return
         }
-
         val service = AutoClickAccessibilityService.instance
         if (service == null) {
             toast("辅助功能服务尚未连接，请稍后重试")
             return
         }
-
         service.startTask(config)
     }
 
@@ -191,13 +279,11 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             return
         }
-
-        val config = saveCurrentConfig()
+        val config = Prefs.loadConfig(this)
         if (config.steps.isEmpty()) {
             toast("请先添加至少一个点击步骤")
             return
         }
-
         if (!AlarmScheduler.canScheduleExact(this)) {
             toast("请允许本应用使用精确闹钟")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -214,13 +300,11 @@ class MainActivity : Activity() {
             }
             return
         }
-
         val time = AlarmScheduler.scheduleNextFromPicker(
             this,
             binding.timePicker.hour,
             binding.timePicker.minute
         )
-
         if (AlarmScheduler.scheduleAt(this, time)) {
             appendStatus("已设置定时开始：${formatTime(time)}")
             toast("定时任务已设置")
@@ -229,49 +313,9 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun saveCurrentConfig(): TaskConfig {
-        val interval = binding.intervalInput.text.toString()
-            .toLongOrNull()
-            ?.coerceIn(50L, 3_600_000L)
-            ?: 1000L
-
-        val duration = binding.durationInput.text.toString()
-            .toLongOrNull()
-            ?.coerceIn(20L, 60_000L)
-            ?: 80L
-
-        val loop = binding.loopInput.text.toString()
-            .toIntOrNull()
-            ?.coerceIn(0, 1_000_000)
-            ?: 1
-
-        val radius = binding.radiusInput.text.toString()
-            .toFloatOrNull()
-            ?.coerceIn(0f, 200f)
-            ?: 0f
-
-        val config = TaskConfig(
-            intervalMs = interval,
-            durationMs = duration,
-            loopCount = loop,
-            randomRadiusDp = radius,
-            steps = steps.toList()
-        )
-        Prefs.saveConfig(this, config)
-        return config
-    }
-
     private fun onStepsChanged() {
-        saveCurrentConfig()
+        Prefs.saveSteps(this, steps.toList())
         OverlayController.refreshMarkers(this)
-    }
-
-    /** 把超出范围被修正的参数回填到输入框，让用户看到实际生效值。 */
-    private fun normalizeInputs(config: TaskConfig) {
-        binding.intervalInput.setText(config.intervalMs.toString())
-        binding.durationInput.setText(config.durationMs.toString())
-        binding.loopInput.setText(config.loopCount.toString())
-        binding.radiusInput.setText(formatFloat(config.randomRadiusDp))
     }
 
     private fun openOverlayPermissionSettings() {
@@ -291,39 +335,12 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun toggleOverlayControl() {
-        if (OverlayController.isControlShowing) {
-            OverlayController.hideControl()
-            updateOverlayStatus()
-            return
-        }
-        // 先保存当前参数，悬浮窗点开始时读的是已保存配置
-        normalizeInputs(saveCurrentConfig())
-        if (!OverlayController.canDrawOverlays(this)) {
-            toast("悬浮窗需要先授予悬浮窗权限")
-            openOverlayPermissionSettings()
-            return
-        }
-        if (OverlayController.showControl(this)) {
-            OverlayController.refreshMarkers(this)
-            appendStatus("悬浮窗已显示，可切换到目标应用后点开始")
-        } else {
-            toast("悬浮窗显示失败，请检查悬浮窗权限")
-        }
-        updateOverlayStatus()
-    }
-
     private fun updateOverlayStatus() {
         val granted = OverlayController.canDrawOverlays(this)
         binding.overlayStatus.text = if (granted) {
             "悬浮窗权限：已授予"
         } else {
-            "悬浮窗权限：未授予（标记和悬浮控制窗需要）"
-        }
-        binding.toggleOverlayButton.text = if (OverlayController.isControlShowing) {
-            "隐藏悬浮控制窗"
-        } else {
-            "显示悬浮控制窗"
+            "悬浮窗权限：未授予（工具条和点位标记需要）"
         }
     }
 
@@ -333,7 +350,6 @@ class MainActivity : Activity() {
             contentResolver,
             Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
         ) ?: return false
-
         return enabledServices.split(":").any {
             ComponentName.unflattenFromString(it) == expected
         }
@@ -388,14 +404,6 @@ class MainActivity : Activity() {
         binding.statusText.text = log.toString()
     }
 
-    private fun formatFloat(value: Float): String {
-        return if (value % 1f == 0f) {
-            value.toInt().toString()
-        } else {
-            value.toString()
-        }
-    }
-
     private fun formatTime(time: Long): String {
         return SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(time))
     }
@@ -420,17 +428,21 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        updateAccessibilityStatus()
-        updateScheduleStatus()
-        updateOverlayStatus()
-        // 从悬浮窗权限设置页返回后，标记开关开着就立即显示
-        OverlayController.refreshMarkers(this)
+        // 设置页/存档页/悬浮层可能改过配置与点位，回来统一刷新
+        reloadFromPrefs()
+        updateLaunchButton(OverlayController.isToolbarShowing)
+        if (OverlayController.isToolbarShowing) {
+            OverlayController.refreshMarkers(this)
+        }
     }
 
     override fun onDestroy() {
         if (receiverRegistered) {
             unregisterReceiver(statusReceiver)
             receiverRegistered = false
+        }
+        if (OverlayController.onToolbarVisibilityChanged != null) {
+            OverlayController.onToolbarVisibilityChanged = null
         }
         super.onDestroy()
     }

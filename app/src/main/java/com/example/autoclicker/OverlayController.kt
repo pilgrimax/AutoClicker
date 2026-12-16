@@ -1,7 +1,10 @@
 package com.example.autoclicker
 
 import android.content.Context
+import android.content.Intent
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
@@ -11,16 +14,18 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import kotlin.math.abs
 
 /**
- * 管理两个悬浮窗：
- * 1. 点位标记窗：每个预设步骤一个编号圆点，FLAG_NOT_TOUCHABLE，不拦截点击。
- * 2. 控制窗：可拖动小窗，含开始/停止按钮和当前状态。
- * 两者都用 TYPE_APPLICATION_OVERLAY（minSdk 26 起可用），需要悬浮窗权限。
+ * 悬浮层管理（1.2 起按常见点击器的交互结构）：
+ * 1. 左侧竖排半透明工具条：播放/暂停、+ 添加点位、− 删除点位、齿轮设置、
+ *    显示/隐藏标记、移动（拖动工具条）、× 关闭。
+ * 2. 编号十字准星标记：每个步骤一个，可拖动到目标位置，松手保存坐标；
+ *    任务运行期间标记变为不可触摸，避免挡住自动点击手势。
+ * 均用 TYPE_APPLICATION_OVERLAY（minSdk 26 起可用），需要悬浮窗权限。
  */
 object OverlayController {
 
@@ -29,15 +34,23 @@ object OverlayController {
     private var windowManager: WindowManager? = null
     private var appContext: Context? = null
 
-    private val markerViews = mutableListOf<View>()
+    private val markerViews = mutableListOf<CrosshairView>()
+    private val markerParams = mutableListOf<WindowManager.LayoutParams>()
 
-    private var controlView: LinearLayout? = null
-    private var controlParams: WindowManager.LayoutParams? = null
-    private var toggleButton: Button? = null
-    private var statusText: TextView? = null
+    private var toolbarView: LinearLayout? = null
+    private var toolbarParams: WindowManager.LayoutParams? = null
+    private var playButton: TextView? = null
+    private var hideButton: TextView? = null
 
+    /** 工具条显示/隐藏变化时回调（主界面同步「启动/关闭」按钮）。 */
+    var onToolbarVisibilityChanged: ((Boolean) -> Unit)? = null
+
+    val isToolbarShowing: Boolean
+        get() = toolbarView != null
+
+    // 兼容旧调用名
     val isControlShowing: Boolean
-        get() = controlView != null
+        get() = isToolbarShowing
 
     fun canDrawOverlays(context: Context): Boolean =
         Settings.canDrawOverlays(context)
@@ -55,11 +68,11 @@ object OverlayController {
     private fun dp(context: Context, value: Int): Int =
         (value * context.resources.displayMetrics.density).toInt()
 
-    // ---------- 点位标记 ----------
+    // ---------- 编号十字准星标记 ----------
 
     /**
-     * 按当前保存的步骤刷新标记。无悬浮窗权限或开关关闭时只清除、不显示，
-     * 不抛异常（权限被中途收回时 addView 会失败，捕获后清掉即可）。
+     * 按当前保存的步骤刷新标记。开关关闭或无权限时只清除、不显示，不抛异常。
+     * 标记可拖动；任务运行中改为不可触摸（手势穿透到目标应用）。
      */
     fun refreshMarkers(context: Context) {
         val wm = ensureWindowManager(context)
@@ -67,43 +80,29 @@ object OverlayController {
         if (!Prefs.getShowMarkers(context)) return
         if (!canDrawOverlays(context)) return
 
+        val app = appContext ?: context.applicationContext
         val steps = Prefs.loadConfig(context).steps
-        val size = dp(context, 28)
+        val size = dp(app, 56)
+        val running = AutoClickAccessibilityService.instance?.isRunning == true
         steps.forEachIndexed { index, step ->
-            val marker = TextView(context).apply {
-                text = (index + 1).toString()
-                setTextColor(Color.WHITE)
-                textSize = 13f
-                gravity = Gravity.CENTER
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(0xCC1565C0.toInt())
-                    setStroke(dp(context, 2), Color.WHITE)
-                }
-            }
-            val params = WindowManager.LayoutParams(
-                size,
-                size,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                gravity = Gravity.TOP or Gravity.START
+            val marker = CrosshairView(app, index + 1)
+            val params = overlayParams(size, size, touchable = !running).apply {
                 x = step.x - size / 2
                 y = step.y - size / 2
             }
+            marker.setOnTouchListener(MarkerDragListener(wm, marker, params, index))
             try {
                 wm.addView(marker, params)
                 markerViews.add(marker)
+                markerParams.add(params)
             } catch (_: Exception) {
                 // 权限被收回等情况下静默跳过，标记不是关键路径
             }
         }
+        syncHideButton()
     }
 
-    fun hideMarkers(context: Context) {
+    fun hideMarkers() {
         val wm = windowManager ?: return
         clearMarkers(wm)
     }
@@ -117,107 +116,153 @@ object OverlayController {
             }
         }
         markerViews.clear()
+        markerParams.clear()
     }
 
-    // ---------- 悬浮控制窗 ----------
+    /** 运行/停止切换标记可触摸状态：运行时不可触摸，暂停后可拖动。 */
+    private fun setMarkersTouchable(touchable: Boolean) {
+        val wm = windowManager ?: return
+        markerViews.forEachIndexed { i, view ->
+            val params = markerParams.getOrNull(i) ?: return@forEachIndexed
+            params.flags = markerFlags(touchable)
+            try {
+                wm.updateViewLayout(view, params)
+            } catch (_: Exception) {
+                // 窗口已被移除时忽略
+            }
+        }
+    }
 
-    /** 显示控制窗。无权限或添加失败返回 false，调用方负责提示用户。 */
-    fun showControl(context: Context): Boolean {
-        if (controlView != null) {
-            syncControlState()
+    private fun markerFlags(touchable: Boolean): Int {
+        var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        if (!touchable) {
+            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        return flags
+    }
+
+    private fun overlayParams(
+        width: Int,
+        height: Int,
+        touchable: Boolean = true
+    ): WindowManager.LayoutParams = WindowManager.LayoutParams(
+        width,
+        height,
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        markerFlags(touchable),
+        PixelFormat.TRANSLUCENT
+    ).apply {
+        gravity = Gravity.TOP or Gravity.START
+    }
+
+    // ---------- 竖排悬浮工具条 ----------
+
+    /** 显示工具条并刷新标记。无权限或添加失败返回 false，调用方负责提示。 */
+    fun showToolbar(context: Context): Boolean {
+        if (toolbarView != null) {
+            syncPlayButton()
+            refreshMarkers(context)
             return true
         }
         if (!canDrawOverlays(context)) return false
         val wm = ensureWindowManager(context)
         val app = appContext ?: context.applicationContext
 
-        val panel = LinearLayout(app).apply {
+        val bar = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(app, 10), dp(app, 6), dp(app, 10), dp(app, 10))
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(app, 4), dp(app, 6), dp(app, 4), dp(app, 6))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(app, 12).toFloat()
+                cornerRadius = dp(app, 14).toFloat()
                 setColor(0xE6FFFFFF.toInt())
-                setStroke(dp(app, 1), 0xFFB0BEC5.toInt())
+                setStroke(dp(app, 1), 0xFFD1D5DB.toInt())
             }
         }
 
-        val header = TextView(app).apply {
-            text = "≡ 自动点击（拖动）"
-            setTextColor(0xFF374151.toInt())
-            textSize = 12f
-            gravity = Gravity.CENTER
-        }
-        val status = TextView(app).apply {
-            text = "状态：未运行"
-            setTextColor(0xFF374151.toInt())
-            textSize = 11f
-            maxLines = 2
-            setPadding(0, dp(app, 4), 0, dp(app, 4))
-        }
-        val toggle = Button(app).apply {
-            text = "开始"
-            setTextColor(Color.WHITE)
-            textSize = 15f
-            minHeight = dp(app, 44)
-        }
-        val close = Button(app).apply {
-            text = "关闭悬浮窗"
-            textSize = 11f
-            minHeight = dp(app, 32)
-        }
-
-        panel.addView(header)
-        panel.addView(status)
-        panel.addView(toggle)
-        panel.addView(close)
-
-        val params = WindowManager.LayoutParams(
-            dp(app, 150),
+        val params = overlayParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
+            WindowManager.LayoutParams.WRAP_CONTENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = dp(app, 16)
-            y = dp(app, 140)
+            x = dp(app, 6)
+            y = dp(app, 180)
         }
 
-        toggle.setOnClickListener { onToggleClicked() }
-        close.setOnClickListener { hideControl() }
-        val dragListener = DragListener(wm, panel, params)
-        header.setOnTouchListener(dragListener)
-        status.setOnTouchListener(dragListener)
+        fun toolButton(symbol: String, desc: String): TextView =
+            TextView(app).apply {
+                text = symbol
+                contentDescription = desc
+                setTextColor(0xFF111827.toInt())
+                textSize = 20f
+                gravity = Gravity.CENTER
+                minWidth = dp(app, 44)
+                minHeight = dp(app, 44)
+                setPadding(dp(app, 6), dp(app, 6), dp(app, 6), dp(app, 6))
+            }
+
+        val play = toolButton("▶", "开始/暂停")
+        val add = toolButton("＋", "添加点位")
+        val remove = toolButton("－", "删除点位")
+        val gear = toolButton("⚙", "设置")
+        val hide = toolButton("◎", "显示/隐藏标记")
+        val move = toolButton("✥", "移动工具条")
+        val close = toolButton("×", "关闭悬浮窗")
+
+        play.setOnClickListener { onPlayClicked() }
+        add.setOnClickListener { onAddPointClicked() }
+        remove.setOnClickListener { onRemovePointClicked() }
+        gear.setOnClickListener { onGearClicked() }
+        hide.setOnClickListener { onHideClicked() }
+        close.setOnClickListener { hideToolbar() }
+        move.setOnTouchListener(DragListener(wm, bar, params))
+
+        bar.addView(play)
+        bar.addView(add)
+        bar.addView(remove)
+        bar.addView(gear)
+        bar.addView(hide)
+        bar.addView(move)
+        bar.addView(close)
 
         return try {
-            wm.addView(panel, params)
-            controlView = panel
-            controlParams = params
-            toggleButton = toggle
-            statusText = status
-            syncControlState()
+            wm.addView(bar, params)
+            toolbarView = bar
+            toolbarParams = params
+            playButton = play
+            hideButton = hide
+            syncPlayButton()
+            refreshMarkers(app)
+            onToolbarVisibilityChanged?.invoke(true)
             true
         } catch (_: Exception) {
             false
         }
     }
 
-    fun hideControl() {
-        val view = controlView ?: return
-        try {
-            windowManager?.removeView(view)
-        } catch (_: Exception) {
-            // 已被系统移除时忽略
+    /** 关闭工具条并一并隐藏标记（主界面「启动」按钮回到未启动状态）。 */
+    fun hideToolbar() {
+        val view = toolbarView
+        if (view != null) {
+            try {
+                windowManager?.removeView(view)
+            } catch (_: Exception) {
+                // 已被系统移除时忽略
+            }
         }
-        controlView = null
-        controlParams = null
-        toggleButton = null
-        statusText = null
+        toolbarView = null
+        toolbarParams = null
+        playButton = null
+        hideButton = null
+        hideMarkers()
+        onToolbarVisibilityChanged?.invoke(false)
     }
 
-    private fun onToggleClicked() {
+    // 兼容旧调用名
+    fun showControl(context: Context): Boolean = showToolbar(context)
+    fun hideControl() = hideToolbar()
+
+    private fun onPlayClicked() {
         val context = appContext ?: return
         val service = AutoClickAccessibilityService.instance
         if (service == null) {
@@ -230,45 +275,189 @@ object OverlayController {
         }
         val config = Prefs.loadConfig(context)
         if (config.steps.isEmpty()) {
-            toast(context, "没有预设步骤，请先在应用内添加")
+            toast(context, "没有点位，先点 ＋ 添加一个")
             return
         }
         service.startTask(config)
     }
 
-    /** 任务状态变化时由辅助功能服务调用，同步按钮文案和状态行。 */
+    private fun onAddPointClicked() {
+        val context = appContext ?: return
+        val config = Prefs.loadConfig(context)
+        val metrics = context.resources.displayMetrics
+        // 新点位放在屏幕中央附近，逐个错开，避免完全重叠
+        val offset = (config.steps.size % 6) * dp(context, 36)
+        val step = ClickStep(
+            x = (metrics.widthPixels / 2 + offset).coerceIn(0, metrics.widthPixels - 1),
+            y = (metrics.heightPixels / 2 + offset).coerceIn(0, metrics.heightPixels - 1)
+        )
+        val steps = config.steps + step
+        Prefs.saveSteps(context, steps)
+        if (!Prefs.getShowMarkers(context)) {
+            Prefs.saveShowMarkers(context, true)
+        }
+        refreshMarkers(context)
+        toast(context, "已添加点位 ${steps.size}，拖动准星到目标位置")
+    }
+
+    private fun onRemovePointClicked() {
+        val context = appContext ?: return
+        val config = Prefs.loadConfig(context)
+        if (config.steps.isEmpty()) {
+            toast(context, "没有可删除的点位")
+            return
+        }
+        val steps = config.steps.dropLast(1)
+        Prefs.saveSteps(context, steps)
+        refreshMarkers(context)
+        toast(context, "已删除最后一个点位，剩余 ${steps.size} 个")
+    }
+
+    private fun onGearClicked() {
+        val context = appContext ?: return
+        try {
+            context.startActivity(
+                Intent(context, SettingsActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: Exception) {
+            toast(context, "无法打开设置页，请回应用内点「设置」")
+        }
+    }
+
+    private fun onHideClicked() {
+        val context = appContext ?: return
+        val show = !Prefs.getShowMarkers(context)
+        Prefs.saveShowMarkers(context, show)
+        refreshMarkers(context)
+        toast(context, if (show) "已显示点位标记" else "已隐藏点位标记")
+    }
+
+    /** 任务状态变化时由辅助功能服务调用，同步播放图标和标记可触摸状态。 */
     fun updateTaskStatus(message: String?, running: Boolean) {
         mainHandler.post {
-            if (message != null) {
-                statusText?.text = message
-            }
-            applyToggleState(running)
+            applyPlayState(running)
+            setMarkersTouchable(!running)
         }
     }
 
-    private fun syncControlState() {
-        val running = AutoClickAccessibilityService.instance?.isRunning == true
-        applyToggleState(running)
-        if (!running && statusText?.text.isNullOrBlank()) {
-            statusText?.text = "状态：未运行"
-        }
+    private fun syncPlayButton() {
+        applyPlayState(AutoClickAccessibilityService.instance?.isRunning == true)
+        syncHideButton()
     }
 
-    private fun applyToggleState(running: Boolean) {
-        val button = toggleButton ?: return
+    private fun applyPlayState(running: Boolean) {
+        playButton?.text = if (running) "❚❚" else "▶"
+        playButton?.setTextColor(
+            if (running) 0xFFC62828.toInt() else 0xFF111827.toInt()
+        )
+    }
+
+    private fun syncHideButton() {
         val context = appContext ?: return
-        button.text = if (running) "停止" else "开始"
-        button.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(context, 8).toFloat()
-            setColor(if (running) 0xFFC62828.toInt() else 0xFF2E7D32.toInt())
-        }
+        hideButton?.text = if (Prefs.getShowMarkers(context)) "◎" else "◌"
+        hideButton?.alpha = if (Prefs.getShowMarkers(context)) 1f else 0.45f
     }
 
     private fun toast(context: Context, message: String) {
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
     }
 
+    /** 编号十字准星：圆圈 + 十字线 + 中央编号，中心即点击坐标。 */
+    private class CrosshairView(context: Context, private val number: Int) : View(context) {
+        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f * context.resources.displayMetrics.density
+            color = 0xFF111827.toInt()
+        }
+        private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 5f * context.resources.displayMetrics.density
+            color = 0xCCFFFFFF.toInt()
+        }
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF111827.toInt()
+            textAlign = Paint.Align.CENTER
+            textSize = 15f * context.resources.displayMetrics.density
+            isFakeBoldText = true
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f
+            val radius = minOf(width, height) / 2f - ringPaint.strokeWidth
+            // 白色描边垫底，黑圈十字在亮/暗背景上都看得清
+            canvas.drawCircle(cx, cy, radius, haloPaint)
+            canvas.drawCircle(cx, cy, radius, ringPaint)
+            val tick = radius * 0.45f
+            canvas.drawLine(cx - radius, cy, cx - tick, cy, ringPaint)
+            canvas.drawLine(cx + tick, cy, cx + radius, cy, ringPaint)
+            canvas.drawLine(cx, cy - radius, cx, cy - tick, ringPaint)
+            canvas.drawLine(cx, cy + tick, cx, cy + radius, ringPaint)
+            val baseline = cy - (textPaint.descent() + textPaint.ascent()) / 2f
+            canvas.drawText(number.toString(), cx, baseline, textPaint)
+        }
+    }
+
+    /** 准星拖动：移动窗口，松手把中心坐标写回步骤并保存。 */
+    private class MarkerDragListener(
+        private val wm: WindowManager,
+        private val view: View,
+        private val params: WindowManager.LayoutParams,
+        private val index: Int
+    ) : View.OnTouchListener {
+        private var downRawX = 0f
+        private var downRawY = 0f
+        private var startX = 0
+        private var startY = 0
+
+        override fun onTouch(v: View, event: MotionEvent): Boolean {
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    startX = params.x
+                    startY = params.y
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val metrics = view.resources.displayMetrics
+                    params.x = (startX + (event.rawX - downRawX).toInt())
+                        .coerceIn(-view.width / 2, metrics.widthPixels - view.width / 2)
+                    params.y = (startY + (event.rawY - downRawY).toInt())
+                        .coerceIn(-view.height / 2, metrics.heightPixels - view.height / 2)
+                    try {
+                        wm.updateViewLayout(view, params)
+                    } catch (_: Exception) {
+                        // 窗口已被移除时忽略
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (abs(event.rawX - downRawX) > 2 || abs(event.rawY - downRawY) > 2) {
+                        savePosition()
+                    }
+                    return true
+                }
+            }
+            return false
+        }
+
+        private fun savePosition() {
+            val context = appContext ?: return
+            val config = Prefs.loadConfig(context)
+            if (index !in config.steps.indices) return
+            val steps = config.steps.toMutableList()
+            steps[index] = ClickStep(
+                x = params.x + view.width / 2,
+                y = params.y + view.height / 2
+            )
+            Prefs.saveSteps(context, steps)
+        }
+    }
+
+    /** 工具条拖动（按住移动图标）。 */
     private class DragListener(
         private val wm: WindowManager,
         private val view: View,

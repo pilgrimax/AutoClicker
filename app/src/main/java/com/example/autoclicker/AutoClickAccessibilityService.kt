@@ -71,7 +71,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
                     for ((index, step) in config.steps.withIndex()) {
                         if (!running || !isActive) break
 
-                        val point = randomPoint(step, config.randomRadiusDp)
+                        val point = randomPoint(step, config.randomRadiusPx)
                         val loopText =
                             if (config.loopCount <= 0) "${loop + 1}/∞"
                             else "${loop + 1}/${config.loopCount}"
@@ -177,18 +177,17 @@ class AutoClickAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun randomPoint(step: ClickStep, radiusDp: Float): Pair<Int, Int> {
+    private fun randomPoint(step: ClickStep, radiusPx: Int): Pair<Int, Int> {
         val metrics = resources.displayMetrics
         val maxX = metrics.widthPixels.coerceAtLeast(1)
         val maxY = metrics.heightPixels.coerceAtLeast(1)
 
-        if (radiusDp <= 0f) {
+        if (radiusPx <= 0) {
             return step.x.coerceIn(0, maxX - 1) to step.y.coerceIn(0, maxY - 1)
         }
 
-        val radiusPx = radiusDp * metrics.density
         val angle = Math.toRadians(Random.nextDouble(0.0, 360.0))
-        val distance = sqrt(Random.nextDouble()) * radiusPx
+        val distance = sqrt(Random.nextDouble()) * radiusPx.toDouble()
         val dx = (cos(angle) * distance).roundToInt()
         val dy = (sin(angle) * distance).roundToInt()
 

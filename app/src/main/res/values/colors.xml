@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="primary">#1565C0</color>
-    <color name="primary_dark">#0D47A1</color>
-    <color name="background">#F7F8FA</color>
+    <color name="primary">#2E9E4F</color>
+    <color name="primary_dark">#1F7A3A</color>
+    <color name="background">#F2F4F3</color>
     <color name="text_primary">#1F2937</color>
     <color name="text_secondary">#6B7280</color>
-    <color name="danger">#C62828</color>
+    <color name="danger">#E23B3B</color>
 </resources>

@@ -26,6 +26,16 @@
         </activity>
 
         <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:theme="@style/Theme.AutoClicker" />
+
+        <activity
+            android:name=".ArchiveActivity"
+            android:exported="false"
+            android:theme="@style/Theme.AutoClicker" />
+
+        <activity
             android:name=".PositionPickerActivity"
             android:exported="false"
             android:theme="@style/Theme.AutoClicker" />
