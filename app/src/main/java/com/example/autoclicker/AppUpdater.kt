@@ -1,12 +1,15 @@
 package com.example.autoclicker
 
 import android.app.PendingIntent
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -26,7 +29,12 @@ import java.util.zip.ZipFile
  * - Release 附件中至少有一个 .apk，或一个内含 .apk 的 .zip
  *   （可直接上传 GitHub Actions 的 artifact zip，内含 app-debug.apk）；
  *   同时有两者时优先下载 .apk；
- * - APK 必须与已安装版本同签名，否则系统会拒绝覆盖安装。
+ * - APK 必须与已安装版本同签名，否则系统会拒绝覆盖安装；
+ *   安装前会比对签名，不一致时由界面引导卸载旧版后重装。
+ *
+ * 下载的更新包保存在应用内部目录 filesDir/updates（不是缓存目录，
+ * 不会被系统清缓存清掉）：退出安装界面或安装失败后，再点检查更新
+ * 若已有同版本下载包，直接复用安装、不重新下载。
  */
 object AppUpdater {
 
@@ -63,6 +71,106 @@ object AppUpdater {
             packageInfo(context).versionName ?: "未知"
         } catch (_: Exception) {
             "未知"
+        }
+    }
+
+    /** 已下载的更新包。versionName 为包的版本号（文件名解析），file 为 APK 文件。 */
+    data class CachedUpdate(val versionName: String, val file: File)
+
+    /** 更新包保存目录：应用内部目录，退出安装/安装失败后仍保留。 */
+    private fun updatesDir(context: Context): File =
+        File(context.filesDir, "updates").apply { mkdirs() }
+
+    private fun cachedFile(context: Context, versionName: String): File =
+        File(updatesDir(context), "AutoClicker-$versionName.apk")
+
+    /**
+     * 找已下载的同版本更新包：文件存在、非空且校验通过才返回，
+     * 否则返回 null（调用方走正常下载）。旧版本曾把更新包存在
+     * cacheDir/updates，命中时迁移到 filesDir/updates 复用。
+     */
+    fun cachedApk(context: Context, versionName: String): File? {
+        val target = cachedFile(context, versionName)
+        if (!target.isFile || target.length() <= 0L) {
+            val legacy = File(
+                File(context.cacheDir, "updates"),
+                "AutoClicker-$versionName.apk"
+            )
+            if (legacy.isFile && legacy.length() > 0L) {
+                try {
+                    legacy.copyTo(target, overwrite = true)
+                    legacy.delete()
+                } catch (_: Exception) {
+                    // 迁移失败就当没有缓存，走重新下载
+                    target.delete()
+                }
+            }
+        }
+        if (!target.isFile || target.length() <= 0L) return null
+        if (verifyApk(context, target) != null) {
+            // 损坏或版本不符的缓存不复用，删掉避免反复命中
+            target.delete()
+            return null
+        }
+        return target
+    }
+
+    /**
+     * 扫描已下载的更新包，返回版本比当前新且校验通过的最新一个；
+     * 顺手清理不比当前新的旧包（更新成功后残留）和损坏包。
+     * 无可用缓存返回 null。不做网络请求，可在任意线程调用。
+     */
+    fun findCachedUpdate(context: Context): CachedUpdate? {
+        val current = currentVersionName(context)
+        val dir = updatesDir(context)
+        // 先把旧缓存目录里的包迁过来一起扫描
+        File(context.cacheDir, "updates").listFiles()?.forEach { legacy ->
+            if (legacy.isFile && legacy.name.endsWith(".apk")) {
+                val dest = File(dir, legacy.name)
+                if (!dest.exists()) {
+                    try {
+                        legacy.copyTo(dest)
+                    } catch (_: Exception) {
+                        // 迁移失败忽略，下面扫描不到就重新下载
+                    }
+                }
+                legacy.delete()
+            }
+        }
+        var best: CachedUpdate? = null
+        dir.listFiles()?.forEach { file ->
+            if (!file.isFile) return@forEach
+            if (file.name.endsWith(".part")) {
+                file.delete()
+                return@forEach
+            }
+            val version = file.name
+                .removePrefix("AutoClicker-")
+                .removeSuffix(".apk")
+            if (version == file.name || compareVersions(version, current) <= 0) {
+                // 非更新包文件不动；不比当前新的旧包清掉
+                if (version != file.name) file.delete()
+                return@forEach
+            }
+            if (file.length() <= 0L || verifyApk(context, file) != null) {
+                file.delete()
+                return@forEach
+            }
+            if (best == null || compareVersions(version, best!!.versionName) > 0) {
+                best = CachedUpdate(version, file)
+            }
+        }
+        return best
+    }
+
+    /** 删除除 [keep] 外的旧更新包，避免目录里堆积多个版本。 */
+    private fun pruneOldCachedApks(context: Context, keep: File) {
+        updatesDir(context).listFiles()?.forEach { file ->
+            if (file.isFile && file.absolutePath != keep.absolutePath &&
+                (file.name.endsWith(".apk") || file.name.endsWith(".part"))
+            ) {
+                file.delete()
+            }
         }
     }
 
@@ -159,7 +267,8 @@ object AppUpdater {
     }
 
     /**
-     * 同步下载更新包到应用缓存目录（必须在子线程调用）。
+     * 同步下载更新包到应用内部目录 filesDir/updates（必须在子线程调用）。
+     * 同版本更新包已下载且校验通过时直接复用，不重新下载。
      * 附件是 .apk 时直接保存；是 .zip（如 Actions artifact）时下载后
      * 解压出其中的 .apk。最终都返回可供校验/安装的 APK 文件。
      * onProgress(已下载字节, 总字节)；总字节未知时为 -1。
@@ -170,8 +279,9 @@ object AppUpdater {
         release: ReleaseInfo,
         onProgress: (downloaded: Long, total: Long) -> Unit
     ): File {
-        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val target = File(dir, "AutoClicker-${release.versionName}.apk")
+        cachedApk(context, release.versionName)?.let { return it }
+        val dir = updatesDir(context)
+        val target = cachedFile(context, release.versionName)
         val assetTemp = File(
             dir,
             "AutoClicker-${release.versionName}." +
@@ -222,6 +332,7 @@ object AppUpdater {
             if (!apkTemp.renameTo(target)) {
                 apkTemp.copyTo(target, overwrite = true)
             }
+            pruneOldCachedApks(context, target)
             return target
         } catch (e: Exception) {
             if (e is IllegalStateException) throw e
@@ -311,6 +422,111 @@ object AppUpdater {
             return "下载的 APK 版本不比当前新，已取消安装"
         }
         return null
+    }
+
+    /**
+     * 比对下载 APK 与已安装版本的签名证书。
+     * true 同签名可覆盖安装；false 签名不一致（系统必拒覆盖安装，
+     * 需卸载旧版后重装）；null 取不到签名信息，交给系统安装时判断。
+     */
+    fun hasSameSignature(context: Context, apk: File): Boolean? {
+        return try {
+            val installed = signingCertificates(context, null)
+            val archive = signingCertificates(context, apk)
+            if (installed.isEmpty() || archive.isEmpty()) {
+                null
+            } else {
+                installed == archive
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** 取签名证书的字节集合；[apk] 为 null 时取已安装版本。 */
+    private fun signingCertificates(context: Context, apk: File?): Set<String> {
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
+        }
+        val info = if (apk == null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(
+                    context.packageName,
+                    PackageManager.PackageInfoFlags.of(flags.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(context.packageName, flags)
+            }
+        } else {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageArchiveInfo(
+                    apk.absolutePath,
+                    PackageManager.PackageInfoFlags.of(flags.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageArchiveInfo(apk.absolutePath, flags)
+            }
+        } ?: return emptySet()
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.signingInfo?.apkContentsSigners
+        } else {
+            @Suppress("DEPRECATION")
+            info.signatures
+        } ?: return emptySet()
+        return signatures.map { it.toCharsString() }.toSet()
+    }
+
+    /**
+     * 把已下载的更新包另存到系统「下载」文件夹，返回展示名（如
+     * 「下载/AutoClicker-v1.6.3.apk」）；失败返回 null。
+     * 签名不一致需卸载旧版时，卸载会删掉应用目录里的更新包，
+     * 先另存一份，卸载后可直接从下载文件夹安装新版、不用重下。
+     * Android 10+ 走 MediaStore 无需存储权限；更低版本返回 null，
+     * 由界面提示卸载后重新下载。同步文件 IO，子线程调用。
+     */
+    fun exportApkToDownloads(context: Context, apk: File, versionName: String): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        val displayName = "AutoClicker-v$versionName.apk"
+        return try {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+                put(
+                    MediaStore.Downloads.MIME_TYPE,
+                    "application/vnd.android.package-archive"
+                )
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = context.contentResolver.insert(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI, values
+            ) ?: return null
+            val copied = try {
+                context.contentResolver.openOutputStream(uri)?.use { output ->
+                    apk.inputStream().use { input -> input.copyTo(output) }
+                } != null
+            } catch (_: Exception) {
+                false
+            }
+            if (!copied) {
+                try {
+                    context.contentResolver.delete(uri, null, null)
+                } catch (_: Exception) {
+                    // 忽略清理失败
+                }
+                return null
+            }
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            context.contentResolver.update(uri, values, null, null)
+            "下载/$displayName"
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /**

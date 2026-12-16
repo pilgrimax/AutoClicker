@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
+import java.io.File
 import com.example.autoclicker.databinding.ActivityMainBinding
 import java.text.SimpleDateFormat
 import java.util.Collections
@@ -53,6 +54,7 @@ class MainActivity : Activity() {
         reloadFromPrefs()
         requestNotificationPermissionIfNeeded()
         registerStatusReceiver()
+        handleInstallResultIntent(intent)
         // 工具条在悬浮层被 × 关闭时，同步主界面「启动/关闭」按钮
         OverlayController.onToolbarVisibilityChanged = { showing ->
             runOnUiThread { updateLaunchButton(showing) }
@@ -199,6 +201,115 @@ class MainActivity : Activity() {
 
         binding.versionText.text = "当前版本：${AppUpdater.currentVersionName(this)}"
         binding.checkUpdateButton.setOnClickListener { checkForUpdate() }
+        showCachedUpdateStatus()
+    }
+
+    /**
+     * 启动时若已有下载好的新版更新包（上次退出安装/安装失败留下的），
+     * 状态行直接提示可安装；点「检查更新」会复用该包、不重新下载。
+     */
+    private fun showCachedUpdateStatus() {
+        Thread {
+            val cached = AppUpdater.findCachedUpdate(this)
+            if (cached != null) {
+                runOnUiThread {
+                    if (!updateInProgress) {
+                        binding.updateStatus.text =
+                            "已下载 v${cached.versionName}，点击「检查更新」即可安装（不用重新下载）"
+                    }
+                }
+            }
+        }.start()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleInstallResultIntent(intent)
+    }
+
+    /**
+     * 会话安装失败且疑似签名冲突时，InstallResultReceiver 会把主界面
+     * 拉到前台并带此标记，这里弹窗引导卸载旧版后重装。
+     */
+    private fun handleInstallResultIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(
+                InstallResultReceiver.EXTRA_SIGNATURE_CONFLICT, false
+            ) != true
+        ) {
+            return
+        }
+        intent.removeExtra(InstallResultReceiver.EXTRA_SIGNATURE_CONFLICT)
+        binding.updateStatus.text = "安装失败：疑似签名不一致，需卸载旧版后重装新版"
+        Thread {
+            val cached = AppUpdater.findCachedUpdate(this)
+            runOnUiThread {
+                showSignatureConflictDialog(cached?.file, cached?.versionName)
+            }
+        }.start()
+    }
+
+    /**
+     * 签名不一致引导：说明必须先卸载旧版、数据会丢，
+     * 提供「卸载旧版」按钮跳系统卸载页。卸载前先把已下载的
+     * 新版安装包另存到下载文件夹（卸载会删应用目录），
+     * 卸载后可直接从下载文件夹安装、不用重新下载。
+     */
+    private fun showSignatureConflictDialog(apk: File?, versionName: String?) {
+        val versionText = versionName?.let { " v$it" } ?: ""
+        AlertDialog.Builder(this)
+            .setTitle("签名不一致，需卸载旧版")
+            .setMessage(
+                "新版$versionText 与已安装版本的签名不一致，系统不允许覆盖安装。" +
+                    "必须先卸载旧版，再安装新版。\n\n" +
+                    "注意：卸载会删除点位、脚本、存档等全部数据。" +
+                    if (apk != null) {
+                        "点「卸载旧版」会先把已下载的新版安装包另存到手机「下载」文件夹，" +
+                            "卸载后打开下载文件夹里的安装包即可装新版，不用重新下载。"
+                    } else {
+                        "卸载后请到 GitHub Release 重新下载新版 APK 安装。"
+                    }
+            )
+            .setPositiveButton("卸载旧版") { _, _ ->
+                if (apk != null && versionName != null) {
+                    Thread {
+                        val saved = AppUpdater.exportApkToDownloads(
+                            this, apk, versionName
+                        )
+                        runOnUiThread {
+                            toast(
+                                if (saved != null) {
+                                    "新版安装包已保存到 $saved，卸载后从那里安装"
+                                } else {
+                                    "安装包另存失败，卸载后请重新下载新版"
+                                }
+                            )
+                            openUninstallPage()
+                        }
+                    }.start()
+                } else {
+                    openUninstallPage()
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun openUninstallPage() {
+        try {
+            startActivity(
+                Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName"))
+            )
+        } catch (_: Exception) {
+            try {
+                @Suppress("DEPRECATION")
+                startActivity(
+                    Intent(Intent.ACTION_UNINSTALL_PACKAGE, Uri.parse("package:$packageName"))
+                )
+            } catch (_: Exception) {
+                toast("请在系统设置的应用管理里手动卸载本应用")
+            }
+        }
     }
 
     /** 检查 GitHub 最新 Release；有新版弹窗确认后下载并会话安装。 */
@@ -209,6 +320,15 @@ class MainActivity : Activity() {
         binding.updateStatus.text = "正在检查更新…"
         Thread {
             val result = AppUpdater.checkForUpdate(this)
+            // 缓存扫描/校验在子线程做：同版本已下载则复用，
+            // 检查失败时本地有已下载新版也可直接安装
+            val cachedApk = (result as? AppUpdater.CheckResult.UpdateAvailable)
+                ?.let { AppUpdater.cachedApk(this, it.release.versionName) }
+            val cachedUpdate = if (result is AppUpdater.CheckResult.Failed) {
+                AppUpdater.findCachedUpdate(this)
+            } else {
+                null
+            }
             runOnUiThread {
                 when (result) {
                     is AppUpdater.CheckResult.UpToDate -> {
@@ -219,51 +339,110 @@ class MainActivity : Activity() {
                         toast("已是最新版")
                     }
                     is AppUpdater.CheckResult.Failed -> {
-                        finishUpdateFlow()
-                        binding.updateStatus.text = result.message
-                        toast(result.message)
+                        // 检查失败但本地已有下载好的新版时，直接提供安装
+                        val cached = cachedUpdate
+                        if (cached != null) {
+                            binding.updateStatus.text =
+                                "已下载 v${cached.versionName}，点击安装（不用重新下载）"
+                            showCachedInstallDialog(cached)
+                        } else {
+                            finishUpdateFlow()
+                            binding.updateStatus.text = result.message
+                            toast(result.message)
+                        }
                     }
                     is AppUpdater.CheckResult.UpdateAvailable -> {
-                        // 保持 updateInProgress，弹窗确认/取消后再释放
-                        showUpdateDialog(result.release)
+                        // 保持 updateInProgress，弹窗确认/取消后再释放；
+                        // 同版本更新包已下载则复用，不重新下载
+                        showUpdateDialog(result.release, cachedApk)
                     }
                 }
             }
         }.start()
     }
 
-    private fun showUpdateDialog(release: AppUpdater.ReleaseInfo) {
+    private fun showUpdateDialog(
+        release: AppUpdater.ReleaseInfo,
+        cachedApk: File? = null
+    ) {
         val sizeText = if (release.assetSizeBytes > 0) {
             "，约 ${"%.1f".format(release.assetSizeBytes / 1024.0 / 1024.0)} MB"
         } else {
             ""
         }
         val notes = release.notes.take(500)
-        binding.updateStatus.text = "发现新版 ${release.tagName}$sizeText"
+        val cancelStatus = if (cachedApk != null) {
+            "已下载 v${release.versionName}，点击「检查更新」即可安装（不用重新下载）"
+        } else {
+            "已取消更新（新版 ${release.tagName} 可用）"
+        }
+        binding.updateStatus.text = if (cachedApk != null) {
+            "已下载 v${release.versionName}，点击安装（不用重新下载）"
+        } else {
+            "发现新版 ${release.tagName}$sizeText"
+        }
         AlertDialog.Builder(this)
             .setTitle("发现新版 ${release.tagName}")
             .setMessage(
                 "当前版本 ${AppUpdater.currentVersionName(this)}，新版 ${release.versionName}$sizeText。" +
+                    if (cachedApk != null) {
+                        "\n\n该版本更新包已下载，点「直接安装」即可，不用重新下载。"
+                    } else {
+                        ""
+                    } +
                     if (notes.isNotBlank()) "\n\n更新说明：\n$notes" else ""
             )
-            .setPositiveButton("下载并安装") { _, _ -> downloadAndInstall(release) }
+            .setPositiveButton(
+                if (cachedApk != null) "直接安装" else "下载并安装"
+            ) { _, _ -> downloadAndInstall(release, cachedApk) }
             .setNegativeButton("取消") { _, _ ->
                 finishUpdateFlow()
-                binding.updateStatus.text = "已取消更新（新版 ${release.tagName} 可用）"
+                binding.updateStatus.text = cancelStatus
             }
             .setOnCancelListener {
                 finishUpdateFlow()
-                binding.updateStatus.text = "已取消更新（新版 ${release.tagName} 可用）"
+                binding.updateStatus.text = cancelStatus
             }
             .show()
     }
 
-    private fun downloadAndInstall(release: AppUpdater.ReleaseInfo) {
+    /** 检查更新失败但本地有已下载新版时，弹窗直接安装缓存包。 */
+    private fun showCachedInstallDialog(cached: AppUpdater.CachedUpdate) {
+        AlertDialog.Builder(this)
+            .setTitle("已下载 v${cached.versionName}")
+            .setMessage(
+                "检查更新失败，但本地已有下载好的 v${cached.versionName} 更新包，" +
+                    "可直接安装，不用重新下载。"
+            )
+            .setPositiveButton("直接安装") { _, _ ->
+                installDownloadedApk("v${cached.versionName}", cached.versionName, cached.file)
+            }
+            .setNegativeButton("取消") { _, _ ->
+                finishUpdateFlow()
+                binding.updateStatus.text =
+                    "已下载 v${cached.versionName}，点击「检查更新」即可安装（不用重新下载）"
+            }
+            .setOnCancelListener {
+                finishUpdateFlow()
+                binding.updateStatus.text =
+                    "已下载 v${cached.versionName}，点击「检查更新」即可安装（不用重新下载）"
+            }
+            .show()
+    }
+
+    private fun downloadAndInstall(
+        release: AppUpdater.ReleaseInfo,
+        cachedApk: File? = null
+    ) {
         // 会话安装需要先允许本应用「安装未知应用」
         if (!packageManager.canRequestPackageInstalls()) {
             finishUpdateFlow()
-            binding.updateStatus.text =
+            binding.updateStatus.text = if (cachedApk != null) {
+                "已下载 v${release.versionName}，请先允许本应用安装未知应用，" +
+                    "再点「检查更新」直接安装"
+            } else {
                 "请先允许本应用安装未知应用，再点「检查更新」下载新版"
+            }
             AlertDialog.Builder(this)
                 .setTitle("需要安装权限")
                 .setMessage(
@@ -273,6 +452,11 @@ class MainActivity : Activity() {
                 .setPositiveButton("去设置") { _, _ -> openInstallPermissionSettings() }
                 .setNegativeButton("取消", null)
                 .show()
+            return
+        }
+        if (cachedApk != null) {
+            // 已有同版本下载包：跳过下载，直接校验签名并安装
+            installDownloadedApk(release.tagName, release.versionName, cachedApk)
             return
         }
         binding.updateProgress.visibility = android.view.View.VISIBLE
@@ -302,25 +486,8 @@ class MainActivity : Activity() {
                         }
                     }
                 }
-                val verifyError = AppUpdater.verifyApk(this, apk)
-                if (verifyError != null) {
-                    runOnUiThread {
-                        finishUpdateFlow()
-                        binding.updateStatus.text = verifyError
-                        toast(verifyError)
-                    }
-                    return@Thread
-                }
-                val installError = AppUpdater.installApk(this, apk)
                 runOnUiThread {
-                    finishUpdateFlow()
-                    if (installError == null) {
-                        binding.updateStatus.text = "下载完成，请在系统弹窗中确认安装新版"
-                        appendStatus("新版 ${release.tagName} 已下载，等待系统安装确认")
-                    } else {
-                        binding.updateStatus.text = installError
-                        toast(installError)
-                    }
+                    installDownloadedApk(release.tagName, release.versionName, apk)
                 }
             } catch (e: Exception) {
                 val message = e.message ?: "下载失败"
@@ -328,6 +495,71 @@ class MainActivity : Activity() {
                     finishUpdateFlow()
                     binding.updateStatus.text = message
                     toast(message)
+                }
+            }
+        }.start()
+    }
+
+    /**
+     * 安装已下载好的更新包（新下载或缓存复用都走这里）：
+     * 先校验包名/版本，再比对签名——签名不一致时弹窗引导卸载旧版，
+     * 不白白发起必失败的覆盖安装；同签名才发起会话安装。
+     * 安装未完成（退出系统安装界面/失败）时更新包保留在应用目录，
+     * 再点「检查更新」直接复用。
+     */
+    private fun installDownloadedApk(tagName: String, versionName: String, apk: File) {
+        if (!packageManager.canRequestPackageInstalls()) {
+            finishUpdateFlow()
+            binding.updateStatus.text =
+                "已下载 v$versionName，请先允许本应用安装未知应用，" +
+                    "再点「检查更新」直接安装"
+            AlertDialog.Builder(this)
+                .setTitle("需要安装权限")
+                .setMessage(
+                    "应用内更新需要允许「任务自动点击器」安装未知应用。" +
+                        "更新包已下载保留，点「去设置」开启后回来再点「检查更新」" +
+                        "即可直接安装，不用重新下载。"
+                )
+                .setPositiveButton("去设置") { _, _ -> openInstallPermissionSettings() }
+                .setNegativeButton("取消", null)
+                .show()
+            return
+        }
+        binding.updateStatus.text = "已下载 v$versionName，正在准备安装…"
+        Thread {
+            val verifyError = AppUpdater.verifyApk(this, apk)
+            val sameSignature = if (verifyError == null) {
+                AppUpdater.hasSameSignature(this, apk)
+            } else {
+                null
+            }
+            val installError = if (verifyError == null && sameSignature != false) {
+                AppUpdater.installApk(this, apk)
+            } else {
+                null
+            }
+            runOnUiThread {
+                finishUpdateFlow()
+                when {
+                    verifyError != null -> {
+                        binding.updateStatus.text = verifyError
+                        toast(verifyError)
+                    }
+                    sameSignature == false -> {
+                        binding.updateStatus.text =
+                            "签名不一致：需卸载旧版后重装 v$versionName"
+                        showSignatureConflictDialog(apk, versionName)
+                    }
+                    installError == null -> {
+                        binding.updateStatus.text =
+                            "已下载 v$versionName，请在系统弹窗中确认安装"
+                        appendStatus("新版 $tagName 已下载，等待系统安装确认")
+                    }
+                    else -> {
+                        binding.updateStatus.text =
+                            "$installError（更新包已保留，点「检查更新」可直接重试安装）"
+                        toast(installError)
+                    }
                 }
             }
         }.start()
@@ -416,7 +648,9 @@ class MainActivity : Activity() {
                     "8. 怎么更新到新版？\n" +
                     "主界面「应用更新」点「检查更新」，有新版会下载并弹系统安装确认。" +
                     "首次更新需按提示允许本应用「安装未知应用」。更新走系统会话安装，" +
-                    "不会触发受限设置，点位和脚本数据保留。"
+                    "不会触发受限设置，点位和脚本数据保留。下载好的更新包会保留，" +
+                    "退出安装或安装失败后再点「检查更新」直接安装、不用重新下载；" +
+                    "若提示签名不一致，需按弹窗引导卸载旧版后重装（数据会丢）。"
             )
             .setPositiveButton("知道了", null)
             .show()
