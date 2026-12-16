@@ -18,6 +18,7 @@ import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import kotlin.math.hypot
@@ -1108,6 +1109,20 @@ object RecorderController {
             "MS"
         )
 
+        val returnSwitch = Switch(context).apply {
+            text = "执行后返回起始位置"
+            textSize = 16f
+            setTextColor(UiStyle.TEXT_PRIMARY)
+            isChecked = settings.returnAfterLoop
+        }
+        container.addView(returnSwitch)
+        container.addView(TextView(context).apply {
+            text = "每轮执行完反向重放滑动，回到录制开始的页面位置；" +
+                "关闭则下一轮从滑动后的位置继续"
+            textSize = 13f
+            setTextColor(UiStyle.TEXT_SECONDARY)
+        })
+
         val scroll = ScrollView(context).apply { addView(container) }
         val dialog = AlertDialog.Builder(context)
             .setTitle("通用设置")
@@ -1125,7 +1140,8 @@ object RecorderController {
                         randomRadiusPx = radiusInput.text.toString().toIntOrNull()
                             ?: settings.randomRadiusPx,
                         swipeDurationMs = swipeInput.text.toString().toLongOrNull()
-                            ?: settings.swipeDurationMs
+                            ?: settings.swipeDurationMs,
+                        returnAfterLoop = returnSwitch.isChecked
                     ).clamped()
                 )
                 onSaved(updated)

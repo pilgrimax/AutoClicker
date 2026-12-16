@@ -188,6 +188,25 @@ class AutoClickAccessibilityService : AccessibilityService() {
                             consecutiveFailures = 0
                         }
                     }
+                    // 每轮结束反向重放滑动，回到录制起始位置，
+                    // 否则下一轮/下次执行会从滑动后的页面位置继续
+                    if (settings.returnAfterLoop && running && isActive) {
+                        val swipes = script.actions.filter { it.isSwipe }
+                        if (swipes.isNotEmpty()) {
+                            sendStatus("脚本循环 ${loop + 1} · 返回起始位置")
+                            for (action in swipes.asReversed()) {
+                                if (!running || !isActive) break
+                                val reversed = action.copy(
+                                    points = action.points.asReversed(),
+                                    delayBeforeMs = 0L
+                                )
+                                dispatchActionSuspend(reversed, settings)
+                                if (settings.intervalMs > 0) {
+                                    delay(minOf(settings.intervalMs, 500L))
+                                }
+                            }
+                        }
+                    }
                     loop++
                     // 两轮循环之间停顿一个点击周期（最后一轮后不再等）
                     if (running && isActive && loop < totalLoops && settings.intervalMs > 0) {

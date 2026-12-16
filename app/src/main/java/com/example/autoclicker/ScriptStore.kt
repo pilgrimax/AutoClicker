@@ -39,14 +39,17 @@ data class ScriptAction(
  *   录制动作之间优先按录制时的真实间隔回放；
  * - durationMs：点击动作的最短触摸时长（录制时长更长时按录制时长）；
  * - swipeDurationMs：滑动动作无有效录制时长时的兜底时长；
- * - randomRadiusPx：每个动作整体随机偏移的半径（轨迹形状不变）。
+ * - randomRadiusPx：每个动作整体随机偏移的半径（轨迹形状不变）；
+ * - returnAfterLoop：每轮执行完按相反顺序反向重放滑动，回到录制起始位置，
+ *   避免下一轮/下次执行从滑动后的页面位置继续。
  */
 data class ScriptSettings(
     val intervalMs: Long = 1000L,
     val durationMs: Long = 10L,
     val loopCount: Int = 0,
     val randomRadiusPx: Int = 0,
-    val swipeDurationMs: Long = 500L
+    val swipeDurationMs: Long = 500L,
+    val returnAfterLoop: Boolean = true
 ) {
     fun clamped(): ScriptSettings = copy(
         intervalMs = intervalMs.coerceIn(0L, 3_600_000L),
@@ -132,6 +135,7 @@ object ScriptStore {
             put("loopCount", s.loopCount)
             put("randomRadiusPx", s.randomRadiusPx)
             put("swipeDurationMs", s.swipeDurationMs)
+            put("returnAfterLoop", s.returnAfterLoop)
         })
         val actions = JSONArray()
         script.actions.forEach { action ->
@@ -159,7 +163,8 @@ object ScriptStore {
             durationMs = s?.optLong("durationMs", 10L) ?: 10L,
             loopCount = s?.optInt("loopCount", 0) ?: 0,
             randomRadiusPx = s?.optInt("randomRadiusPx", 0) ?: 0,
-            swipeDurationMs = s?.optLong("swipeDurationMs", 500L) ?: 500L
+            swipeDurationMs = s?.optLong("swipeDurationMs", 500L) ?: 500L,
+            returnAfterLoop = s?.optBoolean("returnAfterLoop", true) ?: true
         ).clamped()
 
         val actions = mutableListOf<ScriptAction>()
