@@ -246,7 +246,7 @@ object RecorderController {
             titleText = title
             statusText = status
             actionsList = actions
-            actionsScroll = actionsScroll
+            this.actionsScroll = actionsScroll
             recordButton = record
             playButton = play
             hideButton = hide
