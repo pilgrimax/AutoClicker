@@ -13,3 +13,5 @@ app/build/
 *.jks
 *.keystore
 keystore.properties
+keystore/
+*.p12

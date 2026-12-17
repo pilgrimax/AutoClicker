@@ -6,8 +6,12 @@
 仅用于你自己的设备、你有权使用的应用和合法任务。本应用不做隐藏运行、
 验证码/滑块/风控绕过，也不用于抢票。
 
-## 功能（1.6.4 版）
+## 功能（1.6.5 版）
 
+- 固定签名（1.6.5 新增）：打包改用固定签名文件（安全版，签名文件
+  不进仓库，CI 从 GitHub Secret `KEYSTORE_BASE64` 解码后打包），
+  之后每个新版签名一致，应用内更新可直接覆盖、数据不丢。
+  从旧版（随机 debug 签名）升 1.6.5 需卸载重装最后一次。
 - 录制器回放修复（1.6.4 新增）：手动停止脚本时也会先反向重放本轮
   已执行的滑动、回到录制起始位置再停（返回中再点停止为强制停止；
   关闭「执行后返回起始位置」则直接停）；修复只执行第一个步骤的问题——
@@ -161,34 +165,26 @@ APK 本体，或直接上传 Actions 下载的 artifact zip（内含
 3. 发布后，旧版 App 点「检查更新」即可发现并下载安装新版。
 
 签名一致性（重要）：覆盖安装要求新版 APK 与已安装版本同签名。
-目前打的是 debug 包，签名取决于打包机器上的 debug keystore：
-GitHub Actions 的 runner 镜像变化、换机器打包，都可能换一把
-debug keystore，于是新版与已安装版签名不一致，应用内更新覆盖
-安装被系统拒绝（实测发生过：v1.6 升 v1.6.2 报签名不一致）。
-App 1.6.3 起安装前会比对签名，不一致时弹窗引导卸载旧版后重装
-（点位/脚本/存档数据会丢），并把新版安装包另存到「下载」文件夹
-方便卸载后直接安装；但这只是兜底，根治要固定签名。
+1.6.4 及以前打的是随机 debug 签名，打包机每次生成的签名都不同，
+应用内更新覆盖安装被系统拒绝（实测：v1.6 升 v1.6.2 报签名不一致）。
+App 1.6.3 起安装前会比对签名，不一致时弹窗引导卸载旧版后重装。
 
-长期方案：配置固定的 release 签名，之后每版同签名、应用内更新
-一路覆盖。步骤：
+1.6.5 起已改固定签名（安全版）：
 
-1. 本地生成 keystore（只需一次，务必备份好文件和密码，丢了就
-   再也无法覆盖升级、只能让用户卸载重装）：
-   `keytool -genkeypair -v -keystore autoclicker-release.jks -alias autoclicker -keyalg RSA -keysize 2048 -validity 10000`
-2. 把 keystore base64 后存入仓库 Secrets（如 `KEYSTORE_BASE64`），
-   密码也存 Secrets（如 `KEYSTORE_PASSWORD`、`KEY_ALIAS`、
-   `KEY_PASSWORD`），不要把 keystore 或密码提交进仓库。
-3. `app/build.gradle.kts` 增加 signingConfigs.release，从环境变量
-   读 keystore 路径与密码，release buildType 引用它；
-   `.github/workflows/android.yml` 里先把 Secrets 解码还原 keystore，
-   再 `./gradlew assembleRelease`，产物上传 artifact / 自动建
-   Release 上传 APK（workflow 文件连接器改不了，需手动改）。
-4. 首次从 debug 签名切换到 release 签名时，已安装用户需卸载
-   重装一次（数据会丢，提前在 Release 说明里写明）；之后每版
-   同签名，应用内更新即可一路覆盖，不再出现签名不一致。
-
-在完成固定签名之前，每次发布前请确认 APK 与上一版同签名
-（可用 `apksigner verify --print-certs` 比对证书指纹）。
+- 签名文件 `keystore/autoclicker.p12`（PKCS12，别名 autoclicker）
+  不进仓库（`.gitignore` 已忽略 `keystore/` 与 `*.p12`）；
+  CI 中 workflow 把仓库 Secret `KEYSTORE_BASE64` 解码到该路径后打包，
+  Secret 为空时 workflow 直接报错，不会打出随机签名包。
+- `app/build.gradle.kts` 的 signingConfigs 仅在签名文件存在时配置，
+  debug/release 都用它；密码/别名可由环境变量 `KEYSTORE_PASSWORD`、
+  `KEY_ALIAS`、`KEY_PASSWORD` 覆盖，未设置时用默认值。
+  本地没有签名文件时不报错，debug 包用默认 debug 签名。
+- 证书 SHA-256 指纹：
+  `92:07:CD:2A:E8:E9:AA:8E:A0:EA:BD:2D:87:CA:B4:8F:01:9F:C7:F5:0A:2E:C0:B7:CC:B3:59:EE:31:00:81:84`
+  发布前可用 `apksigner verify --print-certs` 比对。
+- 从旧版升 1.6.5 需卸载重装最后一次（数据会丢）；之后每版同签名，
+  应用内更新一路覆盖。签名文件和密码务必备份，丢了就再也无法
+  覆盖升级、只能让用户卸载重装。
 
 ## 用 GitHub Actions 打包
 
@@ -231,14 +227,15 @@ App 1.6.3 起安装前会比对签名，不一致时弹窗引导卸载旧版后�
 - 悬浮工具条和准星标记需要悬浮窗权限；部分国产 ROM 还要在
   系统管家/应用管理里单独允许「显示在其他应用上层」和后台弹出界面，
   否则悬浮窗可能不显示或被系统收回。
-- debug 包使用调试签名，只能自己测试安装，不能上架应用商店；
-  正式分发需配置 release 签名。
+- 1.6.5 起 CI 打包使用固定签名（见「签名一致性」），
+  本地无签名文件时 debug 包用默认 debug 签名，与 CI 包签名不同、
+  不能互相覆盖安装。
 - 应用内更新依赖能访问 GitHub（api.github.com 与附件下载域名），
   网络不通时检查/下载会失败并提示原因；未建 Release，或 Release 里
   没有 .apk / 内含 APK 的 .zip 附件时也无法更新
   （见「应用内更新与发布新版」）。
   更新包与已安装版本签名不一致时系统拒绝覆盖安装，App 会弹窗
-  引导卸载旧版后重装（数据会丢）；根治需固定 release 签名
+  引导卸载旧版后重装（数据会丢）；1.6.5 起固定签名后不再发生
   （见「应用内更新与发布新版」签名一致性一节）。
   已下载的更新包保存在应用内部目录，卸载应用时会被删除；
   签名引导流程会先把安装包另存到「下载」文件夹。
