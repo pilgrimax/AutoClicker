@@ -800,10 +800,19 @@ class MainActivity : Activity() {
     private fun appendStatus(message: String) {
         val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
         log.append("[$time] $message\n")
-        if (log.length > 8000) {
-            log.delete(0, log.length - 8000)
+        // 只保留最近 100 条，避免日志无限增长；显示区为固定高度可滚动，
+        // 页面长度不再随日志变长。
+        var lines = log.count { it == '\n' }
+        while (lines > 100) {
+            val idx = log.indexOf("\n")
+            if (idx < 0) break
+            log.delete(0, idx + 1)
+            lines--
         }
         binding.statusText.text = log.toString()
+        binding.statusScroll.post {
+            binding.statusScroll.fullScroll(android.view.View.FOCUS_DOWN)
+        }
     }
 
     private fun formatTime(time: Long): String {

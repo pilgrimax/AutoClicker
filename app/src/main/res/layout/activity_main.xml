@@ -117,10 +117,15 @@
                     android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp"
                     android:layout_marginHorizontal="4dp" android:text="从 GitHub 仓库的最新 Release 检查并下载新版，走系统会话安装，不会触发受限设置。" />
             </LinearLayout>
-            <TextView android:id="@+id/status_text" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/section_gap" android:background="@drawable/status_bg"
-                android:minHeight="52dp" android:padding="12dp" android:text="状态：等待操作"
-                android:textColor="@color/text_primary" android:textIsSelectable="true" android:textSize="14sp" />
+            <ScrollView android:id="@+id/status_scroll" android:layout_width="match_parent"
+                android:layout_height="160dp" android:layout_marginTop="@dimen/section_gap"
+                android:background="@drawable/status_bg" android:fillViewport="true"
+                android:scrollbars="vertical">
+                <TextView android:id="@+id/status_text" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:padding="12dp"
+                    android:text="状态：等待操作" android:textColor="@color/text_primary"
+                    android:textIsSelectable="true" android:textSize="14sp" />
+            </ScrollView>
         </LinearLayout>
     </ScrollView>
     

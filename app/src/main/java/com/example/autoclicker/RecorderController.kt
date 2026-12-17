@@ -1572,8 +1572,9 @@ object RecorderController {
         }
         container.addView(returnSwitch)
         container.addView(TextView(context).apply {
-            text = "每轮执行完反向重放滑动，回到录制开始的页面位置；" +
-                "关闭则下一轮从滑动后的位置继续"
+            text = "默认关闭：只执行录制的动作（如录一个下滑就只下滑）。" +
+                "开启后每轮执行完反向重放滑动回到起始位置" +
+                "（下滑后会再上滑返回），适合需要每轮从同一页面开始的循环脚本"
             textSize = 13f
             setTextColor(UiStyle.TEXT_SECONDARY)
         })

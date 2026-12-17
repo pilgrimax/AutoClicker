@@ -40,8 +40,9 @@ data class ScriptAction(
  * - durationMs：点击动作的最短触摸时长（录制时长更长时按录制时长）；
  * - swipeDurationMs：滑动动作无有效录制时长时的兜底时长；
  * - randomRadiusPx：每个动作整体随机偏移的半径（轨迹形状不变）；
- * - returnAfterLoop：每轮执行完按相反顺序反向重放滑动，回到录制起始位置，
- *   避免下一轮/下次执行从滑动后的页面位置继续。
+ * - returnAfterLoop：默认关闭（与常见录制器一致，只执行录制动作，
+ *   如录一个下滑就只下滑）；开启后每轮执行完按相反顺序反向重放滑动，
+ *   回到录制起始位置，避免下一轮/下次执行从滑动后的页面位置继续。
  */
 data class ScriptSettings(
     val intervalMs: Long = 1000L,
@@ -49,7 +50,7 @@ data class ScriptSettings(
     val loopCount: Int = 0,
     val randomRadiusPx: Int = 0,
     val swipeDurationMs: Long = 500L,
-    val returnAfterLoop: Boolean = true
+    val returnAfterLoop: Boolean = false
 ) {
     fun clamped(): ScriptSettings = copy(
         intervalMs = intervalMs.coerceIn(0L, 3_600_000L),
@@ -77,6 +78,7 @@ object ScriptStore {
 
     private const val PREFS_NAME = "auto_clicker_prefs"
     private const val KEY_SCRIPTS = "record_scripts"
+    private const val KEY_RETURN_DEFAULT_OFF_MIGRATED = "return_default_off_migrated_v168"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -90,6 +92,21 @@ object ScriptStore {
             }
         } catch (_: Exception) {
             // 脚本数据损坏时按空列表处理，不影响点击器功能
+        }
+        // 1.6.8 一次性迁移：旧版默认开启「执行后返回起始位置」，
+        // 录一个下滑回放会下滑+上滑。统一改为关闭，需要的用户在
+        // 通用设置里重新打开；迁移后用户再改的设置不再被覆盖。
+        if (!prefs(context).getBoolean(KEY_RETURN_DEFAULT_OFF_MIGRATED, false)) {
+            for (i in result.indices) {
+                if (result[i].settings.returnAfterLoop) {
+                    result[i] = result[i].copy(
+                        settings = result[i].settings.copy(returnAfterLoop = false)
+                    )
+                }
+            }
+            prefs(context).edit()
+                .putBoolean(KEY_RETURN_DEFAULT_OFF_MIGRATED, true).apply()
+            saveScripts(context, result)
         }
         return result
     }
@@ -164,7 +181,7 @@ object ScriptStore {
             loopCount = s?.optInt("loopCount", 0) ?: 0,
             randomRadiusPx = s?.optInt("randomRadiusPx", 0) ?: 0,
             swipeDurationMs = s?.optLong("swipeDurationMs", 500L) ?: 500L,
-            returnAfterLoop = s?.optBoolean("returnAfterLoop", true) ?: true
+            returnAfterLoop = s?.optBoolean("returnAfterLoop", false) ?: false
         ).clamped()
 
         val actions = mutableListOf<ScriptAction>()
