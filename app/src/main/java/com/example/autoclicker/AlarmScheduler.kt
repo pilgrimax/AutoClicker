@@ -16,9 +16,8 @@ object AlarmScheduler {
     }
 
     /**
-     * 设置单次定时，执行 scriptId 对应的录制脚本。
-     * scriptId = 0 是 1.7.0 以前点击器步骤的旧定时，到点不再执行
-     * （见 AlarmReceiver）。同一时刻只保留一个定时任务。
+     * 设置单次定时：scriptId = 0 执行连点器点位，
+     * 非 0 执行对应录制器脚本。同一时刻只保留一个定时任务。
      */
     fun scheduleAt(context: Context, time: Long, scriptId: Long = 0L): Boolean {
         if (!canScheduleExact(context)) return false

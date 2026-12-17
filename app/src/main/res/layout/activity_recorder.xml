@@ -46,7 +46,7 @@
         <TextView android:id="@+id/tab_clicker" android:layout_width="0dp" android:layout_height="match_parent"
             android:layout_margin="6dp" android:layout_weight="1" 
             android:drawablePadding="2dp" android:drawableTint="@color/text_secondary" android:drawableTop="@drawable/ic_target"
-            android:gravity="center"  android:text="首页" android:textColor="@color/text_secondary" android:textSize="12sp" />
+            android:gravity="center"  android:text="连点器" android:textColor="@color/text_secondary" android:textSize="12sp" />
         <TextView android:id="@+id/tab_recorder" android:layout_width="0dp" android:layout_height="match_parent"
             android:layout_margin="6dp" android:layout_weight="1" android:background="@drawable/tab_selected_bg"
             android:drawablePadding="2dp" android:drawableTint="@color/primary_dark" android:drawableTop="@drawable/ic_recorder_tab"

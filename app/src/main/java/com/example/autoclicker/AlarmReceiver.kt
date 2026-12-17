@@ -19,8 +19,8 @@ class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_RUN) return
 
-        // 先读脚本 id 再清除。scriptId = 0 是 1.7.0 以前点击器步骤的
-        // 旧定时：点击步骤已集成到录制器，旧定时到点不再执行，通知重设
+        // 先读脚本 id 再清除。scriptId = 0 执行连点器点位，
+        // 非 0 执行对应录制器脚本。
         val scriptId = Prefs.getScheduledScriptId(context)
         Prefs.clearScheduledAt(context)
         val service = AutoClickAccessibilityService.instance
@@ -28,11 +28,36 @@ class AlarmReceiver : BroadcastReceiver() {
             runScheduledScript(context, service, scriptId)
             return
         }
-        showNotification(
-            context,
-            "旧版定时已取消",
-            "点击步骤已集成到录制器，请到录制器选择脚本重新设置定时。"
-        )
+        runScheduledClicker(context, service)
+    }
+
+    private fun runScheduledClicker(
+        context: Context,
+        service: AutoClickAccessibilityService?
+    ) {
+        val config = Prefs.loadConfig(context)
+        when {
+            service == null -> showNotification(
+                context,
+                "辅助功能服务未运行",
+                "请先开启本应用的辅助功能服务，定时连点器才能执行。"
+            )
+            config.steps.isEmpty() -> showNotification(
+                context,
+                "连点器没有点位",
+                "定时任务要执行的连点器还没有点位，请先添加点位。"
+            )
+            else -> {
+                val powerManager =
+                    context.getSystemService(PowerManager::class.java)
+                val wakeLock = powerManager.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "AutoClicker:alarm"
+                )
+                wakeLock.acquire(10_000L)
+                service.startTask(config)
+            }
+        }
     }
 
     private fun runScheduledScript(

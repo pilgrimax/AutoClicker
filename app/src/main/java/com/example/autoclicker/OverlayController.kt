@@ -309,11 +309,11 @@ object OverlayController {
         val context = appContext ?: return
         try {
             context.startActivity(
-                Intent(context, RecorderActivity::class.java)
+                Intent(context, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
         } catch (_: Exception) {
-            toast(context, "无法打开录制器，请回应用内点「打开录制器」")
+            toast(context, "无法打开主界面，请回应用内点「设置」")
         }
     }
 

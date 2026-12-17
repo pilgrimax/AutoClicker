@@ -13,7 +13,15 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.InputType
+import android.view.ViewGroup
 import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
 import android.widget.Toast
 import java.io.File
 import com.example.autoclicker.databinding.ActivityMainBinding
@@ -65,31 +73,34 @@ class MainActivity : Activity() {
         handleInstallResultIntent(intent)
     }
 
-    /** 刷新权限状态、定时脚本列表和已设置定时状态。 */
+    /** 刷新权限状态、连点器配置、定时任务列表和已设置定时状态。 */
     private fun reloadFromPrefs() {
         updateAccessibilityStatus()
         updateOverlayStatus()
+        refreshClickerUi()
         reloadScheduleScripts()
         updateScheduleStatus()
     }
 
-    /** 定时卡脚本下拉：列出全部录制器脚本，默认选已定时的那个。 */
+    /** 定时卡下拉：第一项连点器，其后全部录制器脚本，默认选已定时的那个。 */
     private fun reloadScheduleScripts() {
         scheduleScripts.clear()
         scheduleScripts.addAll(ScriptStore.loadScripts(this))
-        val names = if (scheduleScripts.isEmpty()) {
-            listOf("暂无脚本（先去录制器新建）")
-        } else {
-            scheduleScripts.map { "${it.name}（${it.actions.size} 个动作）" }
-        }
+        val clickerSteps = Prefs.loadConfig(this).steps.size
+        val names = listOf("连点器（$clickerSteps 个点位）") +
+            scheduleScripts.map { "录制器：${it.name}（${it.actions.size} 个动作）" }
         binding.scriptSpinner.adapter = ArrayAdapter(
             this,
             android.R.layout.simple_spinner_dropdown_item,
             names
         )
         val scheduledId = Prefs.getScheduledScriptId(this)
-        val index = scheduleScripts.indexOfFirst { it.id == scheduledId }
-        if (index >= 0) {
+        val index = if (scheduledId == 0L) {
+            0
+        } else {
+            scheduleScripts.indexOfFirst { it.id == scheduledId } + 1
+        }
+        if (index > 0) {
             binding.scriptSpinner.setSelection(index)
         }
     }
@@ -114,16 +125,29 @@ class MainActivity : Activity() {
     }
 
     private fun setupButtons() {
-        // 点击步骤已集成到录制器：主界面只做入口、权限、定时、更新
-        binding.launchButton.setOnClickListener {
+        // 连点器保留：大按钮启动/关闭悬浮工具条；录制器为独立入口
+        binding.launchButton.setOnClickListener { toggleClickerToolbar() }
+        binding.recorderButton.setOnClickListener {
             startActivity(Intent(this, RecorderActivity::class.java))
         }
+        binding.settingsButton.setOnClickListener { showClickerSettings() }
+        binding.archiveButton.setOnClickListener { showArchives() }
+        binding.addStepButton.setOnClickListener { addClickStep() }
+        binding.removeStepButton.setOnClickListener { removeLastClickStep() }
+        binding.clearStepsButton.setOnClickListener { clearClickSteps() }
+        binding.crossAppSwitch.setOnCheckedChangeListener { _, checked ->
+            Prefs.saveCrossApp(this, checked)
+        }
+        OverlayController.onToolbarVisibilityChanged = { showing ->
+            runOnUiThread { updateLaunchButton(showing) }
+        }
+        updateLaunchButton(OverlayController.isToolbarShowing)
         binding.menuButton.setOnClickListener { showFaq() }
         binding.faqButton.setOnClickListener { showFaq() }
         binding.tabRecorder.setOnClickListener {
             startActivity(Intent(this, RecorderActivity::class.java))
         }
-        binding.tabClicker.setOnClickListener { /* 已在首页 */ }
+        binding.tabClicker.setOnClickListener { /* 已在连点器页 */ }
 
         binding.enableAccessibilityButton.setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -157,6 +181,262 @@ class MainActivity : Activity() {
         binding.versionText.text = "当前版本：${AppUpdater.currentVersionName(this)}"
         binding.checkUpdateButton.setOnClickListener { checkForUpdate() }
         showCachedUpdateStatus()
+    }
+
+
+    private fun updateLaunchButton(showing: Boolean) {
+        binding.launchButton.text = if (showing) "关闭连点器" else "启动连点器"
+        binding.launchButton.setBackgroundResource(
+            if (showing) R.drawable.btn_red else R.drawable.btn_green
+        )
+    }
+
+    /** 启动/关闭连点器悬浮工具条；缺权限直接跳对应授权页。 */
+    private fun toggleClickerToolbar() {
+        if (OverlayController.isToolbarShowing) {
+            AutoClickAccessibilityService.instance?.stopTask()
+            OverlayController.hideToolbar()
+            appendStatus("连点器悬浮窗已关闭")
+            return
+        }
+        if (!OverlayController.canDrawOverlays(this)) {
+            toast("请先授予悬浮窗权限")
+            openOverlayPermissionSettings()
+            return
+        }
+        if (!isAccessibilityEnabled()) {
+            toast("请先开启辅助功能权限")
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            return
+        }
+        if (OverlayController.showToolbar(this)) {
+            appendStatus("连点器已启动：拖动准星定位，点工具条播放")
+            toast("连点器已启动")
+        } else {
+            toast("悬浮窗启动失败，请检查悬浮窗权限")
+            openOverlayPermissionSettings()
+        }
+        updateLaunchButton(OverlayController.isToolbarShowing)
+    }
+
+    private fun refreshClickerUi() {
+        val config = Prefs.loadConfig(this)
+        binding.crossAppSwitch.isChecked = Prefs.getCrossApp(this)
+        binding.clickerSummary.text =
+            "周期 ${config.intervalMs}MS · 触摸 ${config.durationMs}MS · " +
+                "循环 ${if (config.loopCount == 0) "无限" else config.loopCount.toString()} 次 · " +
+                "随机距离 ${config.randomRadiusPx}PX"
+        binding.stepsText.text = if (config.steps.isEmpty()) {
+            "暂无点位，点「添加点位」或启动后用工具条加号添加"
+        } else {
+            config.steps.mapIndexed { i, s -> "${i + 1}. (${s.x}, ${s.y})" }
+                .joinToString("\n")
+        }
+        updateLaunchButton(OverlayController.isToolbarShowing)
+    }
+
+    private fun addClickStep() {
+        val config = Prefs.loadConfig(this)
+        val (w, h) = ScreenSize.realSize(this)
+        val offset = (config.steps.size % 6) * (36 * resources.displayMetrics.density).toInt()
+        val step = ClickStep(
+            x = (w / 2 + offset).coerceIn(0, (w - 1).coerceAtLeast(0)),
+            y = (h / 2 + offset).coerceIn(0, (h - 1).coerceAtLeast(0))
+        )
+        Prefs.saveSteps(this, config.steps + step)
+        if (!Prefs.getShowMarkers(this)) Prefs.saveShowMarkers(this, true)
+        if (OverlayController.isToolbarShowing) OverlayController.refreshMarkers(this)
+        refreshClickerUi()
+        reloadScheduleScripts()
+        toast("已添加点位 ${config.steps.size + 1}，启动连点器后拖动准星定位")
+    }
+
+    private fun removeLastClickStep() {
+        val config = Prefs.loadConfig(this)
+        if (config.steps.isEmpty()) {
+            toast("没有可删除的点位")
+            return
+        }
+        Prefs.saveSteps(this, config.steps.dropLast(1))
+        if (OverlayController.isToolbarShowing) OverlayController.refreshMarkers(this)
+        refreshClickerUi()
+        reloadScheduleScripts()
+    }
+
+    private fun clearClickSteps() {
+        if (Prefs.loadConfig(this).steps.isEmpty()) {
+            toast("暂无点位")
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("清空点位")
+            .setMessage("确定删除全部连点器点位吗？参数和存档不受影响。")
+            .setPositiveButton("清空") { _, _ ->
+                Prefs.saveSteps(this, emptyList())
+                if (OverlayController.isToolbarShowing) {
+                    OverlayController.refreshMarkers(this)
+                }
+                refreshClickerUi()
+                reloadScheduleScripts()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun numberField(label: String, value: Long): Pair<TextView, EditText> {
+        val text = TextView(this).apply {
+            this.text = label
+            textSize = 14f
+            setPadding(0, 16, 0, 4)
+        }
+        val input = EditText(this).apply {
+            setText(value.toString())
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+        }
+        return text to input
+    }
+
+    /** 连点器参数设置：周期/触摸/循环/随机距离/滑动时长/偏移纠正 + 快速设置。 */
+    private fun showClickerSettings() {
+        val config = Prefs.loadConfig(this)
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, 0, pad, pad)
+        }
+        val (intervalLabel, intervalInput) = numberField("点击周期（MS，最小 10）", config.intervalMs)
+        val (durationLabel, durationInput) = numberField("触摸时长（MS，最小 20）", config.durationMs)
+        val (loopLabel, loopInput) = numberField("循环次数（0 = 无限）", config.loopCount.toLong())
+        val (radiusLabel, radiusInput) = numberField("点击位置随机距离（PX）", config.randomRadiusPx.toLong())
+        val (swipeLabel, swipeInput) = numberField("滑动持续时间（MS）", config.swipeDurationMs)
+        val offsetSwitch = Switch(this).apply {
+            text = "点击位置偏移纠正"
+            isChecked = config.offsetCorrection
+            setPadding(0, 16, 0, 0)
+        }
+        listOf(
+            intervalLabel, intervalInput, durationLabel, durationInput,
+            loopLabel, loopInput, radiusLabel, radiusInput,
+            swipeLabel, swipeInput, offsetSwitch
+        ).forEach { layout.addView(it) }
+
+        // 快速设置：每秒次数换算周期
+        val quickLabel = TextView(this).apply {
+            text = "快速设置周期"
+            textSize = 14f
+            setPadding(0, 20, 0, 4)
+        }
+        layout.addView(quickLabel)
+        val quickRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf("每秒1次" to 1000L, "每秒10次" to 100L, "每秒20次" to 50L, "每秒50次" to 20L)
+            .forEach { (label, ms) ->
+                quickRow.addView(Button(this).apply {
+                    text = label
+                    textSize = 12f
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                    )
+                    setOnClickListener { intervalInput.setText(ms.toString()) }
+                })
+            }
+        layout.addView(quickRow)
+
+        val scroll = ScrollView(this).apply { addView(layout) }
+        AlertDialog.Builder(this)
+            .setTitle("连点器设置")
+            .setView(scroll)
+            .setPositiveButton("保存") { _, _ ->
+                fun parse(input: EditText, fallback: Long): Long =
+                    input.text.toString().trim().toLongOrNull() ?: fallback
+                val updated = config.copy(
+                    intervalMs = parse(intervalInput, config.intervalMs),
+                    durationMs = parse(durationInput, config.durationMs),
+                    loopCount = parse(loopInput, config.loopCount.toLong())
+                        .coerceIn(0, 1_000_000).toInt(),
+                    randomRadiusPx = parse(radiusInput, config.randomRadiusPx.toLong())
+                        .coerceIn(0, 1000).toInt(),
+                    swipeDurationMs = parse(swipeInput, config.swipeDurationMs),
+                    offsetCorrection = offsetSwitch.isChecked
+                ).clamped()
+                Prefs.saveConfig(this, updated)
+                refreshClickerUi()
+                appendStatus("连点器设置已保存")
+                toast("设置已保存")
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    /** 连点器存档：保存当前参数+点位，点存档加载，长按删除。 */
+    private fun showArchives() {
+        val profiles = Prefs.loadProfiles(this)
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, 0, pad, pad)
+        }
+        val nameInput = EditText(this).apply {
+            hint = "新存档名称（留空自动命名）"
+            setSingleLine(true)
+        }
+        layout.addView(nameInput)
+        val hint = TextView(this).apply {
+            text = if (profiles.isEmpty()) {
+                "暂无存档。点「保存当前配置」把当前参数和点位存为一套。"
+            } else {
+                "点存档加载该套参数和点位，长按删除。"
+            }
+            textSize = 13f
+            setPadding(0, 12, 0, 4)
+        }
+        layout.addView(hint)
+        val scroll = ScrollView(this).apply { addView(layout) }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("连点器存档")
+            .setView(scroll)
+            .setPositiveButton("保存当前配置") { _, _ ->
+                val name = nameInput.text.toString().trim()
+                    .ifBlank { "存档 ${profiles.size + 1}" }
+                profiles.add(Profile(name, Prefs.loadConfig(this)))
+                Prefs.saveProfiles(this, profiles)
+                toast("已保存存档「$name」")
+                appendStatus("已保存连点器存档「$name」")
+            }
+            .setNegativeButton("关闭", null)
+            .create()
+        profiles.forEachIndexed { index, profile ->
+            val cfg = profile.config
+            layout.addView(Button(this).apply {
+                text = "${profile.name}（${cfg.steps.size} 点 · 周期 ${cfg.intervalMs}MS）"
+                setOnClickListener {
+                    Prefs.saveConfig(this@MainActivity, cfg)
+                    if (OverlayController.isToolbarShowing) {
+                        OverlayController.refreshMarkers(this@MainActivity)
+                    }
+                    refreshClickerUi()
+                    reloadScheduleScripts()
+                    toast("已加载存档「${profile.name}」")
+                    appendStatus("已加载连点器存档「${profile.name}」")
+                    dialog.dismiss()
+                }
+                setOnLongClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("删除存档")
+                        .setMessage("确定删除存档「${profile.name}」吗？")
+                        .setPositiveButton("删除") { _, _ ->
+                            profiles.removeAt(index)
+                            Prefs.saveProfiles(this@MainActivity, profiles)
+                            dialog.dismiss()
+                            showArchives()
+                        }
+                        .setNegativeButton("取消", null)
+                        .show()
+                    true
+                }
+            })
+        }
+        dialog.show()
     }
 
     /**
@@ -548,15 +828,17 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("常见问题")
             .setMessage(
-                "1. 点「打开录制器」没反应？\n" +
-                    "先确认辅助功能已开启、悬浮窗权限已授予（本页「权限」区有状态和入口）。\n\n" +
+                "1. 点「启动连点器」没反应？\n" +
+                    "先确认辅助功能已开启、悬浮窗权限已授予（本页「权限」区有状态和入口）；" +
+                    "启动后左侧出现竖排悬浮工具条，点加号加点位、拖准星定位、点播放开始连点。\n\n" +
                     "2. 辅助功能开关是灰的？\n" +
                     "侧载应用受「受限设置」限制：系统设置 → 应用 → 任务自动点击器 → " +
                     "权限管理 → 右上角菜单 →「允许应用获取权限」，再回辅助功能开启。\n\n" +
-                    "3. 以前的点击步骤去哪了？\n" +
-                    "点击步骤已集成到录制器：新建脚本后点录制窗的加号，" +
-                    "可手动添加点击/上滑/下滑步骤，拖动编号标记定位，" +
-                    "每行编辑按钮可改间隔、时长和坐标；也可以直接录制手势。\n\n" +
+                    "3. 连点器和录制器有什么区别？\n" +
+                    "连点器：多点位按周期/触摸/循环/随机距离参数重复点击，" +
+                    "设置和存档在本页。录制器：多步骤脚本，可录制手势，" +
+                    "也可点加号手动添加点击/上滑/下滑步骤，每行可编辑间隔、时长和坐标。" +
+                    "两者都能定时启动（精确到秒）。\n\n" +
                     "4. 点位点不准？\n" +
                     "坐标是屏幕绝对坐标，横竖屏切换或改显示大小后要重新拖标记定位；" +
                     "通用设置里随机距离设为 0 可精确点击。\n\n" +
@@ -592,15 +874,22 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             return
         }
-        val script = scheduleScripts.getOrNull(
-            binding.scriptSpinner.selectedItemPosition
-        )
-        if (script == null) {
-            toast("暂无脚本，先去录制器新建一个")
-            startActivity(Intent(this, RecorderActivity::class.java))
+        // 下拉第一项是连点器（scriptId = 0），其后是录制器脚本
+        val position = binding.scriptSpinner.selectedItemPosition
+        val script = if (position <= 0) {
+            null
+        } else {
+            scheduleScripts.getOrNull(position - 1)
+        }
+        if (position > 0 && script == null) {
+            toast("脚本不存在，请重新选择")
             return
         }
-        if (script.actions.isEmpty()) {
+        if (script == null && Prefs.loadConfig(this).steps.isEmpty()) {
+            toast("连点器还没有点位，先添加点位")
+            return
+        }
+        if (script != null && script.actions.isEmpty()) {
             toast("脚本「${script.name}」还没有动作，先录制或手动添加")
             return
         }
@@ -626,8 +915,9 @@ class MainActivity : Activity() {
             binding.minutePicker.value,
             binding.secondPicker.value
         )
-        if (AlarmScheduler.scheduleAt(this, time, script.id)) {
-            appendStatus("已设置定时开始：${formatTime(time)} 执行「${script.name}」")
+        val taskName = script?.name ?: "连点器"
+        if (AlarmScheduler.scheduleAt(this, time, script?.id ?: 0L)) {
+            appendStatus("已设置定时开始：${formatTime(time)} 执行「$taskName」")
             toast("定时任务已设置")
             updateScheduleStatus()
         } else {
@@ -694,7 +984,8 @@ class MainActivity : Activity() {
                     "（同一时刻只保留一个定时）"
             }
             scheduledAt > System.currentTimeMillis() ->
-                "旧版点击器定时已取消，请重新选择脚本设置定时"
+                "已设置定时：${formatTime(scheduledAt)} 执行「连点器」" +
+                    "（同一时刻只保留一个定时）"
             else ->
                 "未设置定时；今天该时刻已过则顺延到明天，定时执行需要亮屏解锁。"
         }
