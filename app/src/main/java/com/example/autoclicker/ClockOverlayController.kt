@@ -1,6 +1,7 @@
 package com.example.autoclicker
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.os.Handler
@@ -11,6 +12,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
+import android.widget.Toast
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -20,6 +23,9 @@ import kotlin.math.roundToInt
  *
  * 任务（连点器/录制器回放）运行期间自动改为不可触摸，
  * 避免盖住点位时吃掉 dispatchGesture 注入的手势；停止后恢复可拖动。
+ *
+ * 双击浮窗直接打开应用主界面（1.7.5 新增）：原地快速点两下触发，
+ * 拖动（移动超阈值）和单击都不触发，拖动松手仍保存位置。
  */
 object ClockOverlayController {
 
@@ -78,7 +84,7 @@ object ClockOverlayController {
             setPadding(dp(app, 14), dp(app, 8), dp(app, 14), dp(app, 8))
             setBackgroundResource(R.drawable.overlay_panel_bg)
             elevation = dp(app, 6).toFloat()
-            contentDescription = "当前时间浮窗，可拖动"
+            contentDescription = "当前时间浮窗，可拖动，双击打开应用"
         }
 
         val (screenWidth, screenHeight) = ScreenSize.realSize(app)
@@ -158,7 +164,25 @@ object ClockOverlayController {
         return flags
     }
 
-    /** 拖动时钟浮窗，松手保存位置。 */
+    /** 双击打开应用主界面（singleTop，已在前台时不重复开新页）。 */
+    private fun openMainActivity() {
+        val context = appContext ?: return
+        try {
+            context.startActivity(
+                Intent(context, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: Exception) {
+            Toast.makeText(context, "无法打开主界面，请从桌面图标进入", Toast.LENGTH_SHORT)
+                .show()
+        }
+    }
+
+    /**
+     * 拖动时钟浮窗，松手保存位置；原地双击打开主界面。
+     * 区分方式：移动超过阈值算拖动（不计点击）；原地快速抬起算一次点击，
+     * 两次点击间隔在双击窗口内触发打开应用，单击无动作。
+     */
     private class DragListener(
         private val wm: WindowManager,
         private val view: View,
@@ -168,6 +192,8 @@ object ClockOverlayController {
         private var downRawY = 0f
         private var startX = 0
         private var startY = 0
+        private var moved = false
+        private var lastTapUpTime = 0L
 
         override fun onTouch(v: View, event: MotionEvent): Boolean {
             when (event.action) {
@@ -176,9 +202,17 @@ object ClockOverlayController {
                     downRawY = event.rawY
                     startX = params.x
                     startY = params.y
+                    moved = false
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    val slop = TAP_SLOP_DP * view.resources.displayMetrics.density
+                    if (abs(event.rawX - downRawX) > slop ||
+                        abs(event.rawY - downRawY) > slop
+                    ) {
+                        moved = true
+                    }
+                    if (!moved) return true
                     val (screenWidth, screenHeight) =
                         ScreenSize.realSize(view.context)
                     params.x = (startX + (event.rawX - downRawX).roundToInt())
@@ -192,9 +226,30 @@ object ClockOverlayController {
                     }
                     return true
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    appContext?.let {
-                        Prefs.saveClockOverlayPosition(it, params.x, params.y)
+                MotionEvent.ACTION_UP -> {
+                    if (moved) {
+                        lastTapUpTime = 0L
+                        appContext?.let {
+                            Prefs.saveClockOverlayPosition(it, params.x, params.y)
+                        }
+                    } else if (event.eventTime - event.downTime <= TAP_MAX_MS) {
+                        if (event.eventTime - lastTapUpTime <= DOUBLE_TAP_MS) {
+                            lastTapUpTime = 0L
+                            openMainActivity()
+                        } else {
+                            lastTapUpTime = event.eventTime
+                        }
+                    } else {
+                        lastTapUpTime = 0L
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    lastTapUpTime = 0L
+                    if (moved) {
+                        appContext?.let {
+                            Prefs.saveClockOverlayPosition(it, params.x, params.y)
+                        }
                     }
                     return true
                 }
@@ -202,4 +257,8 @@ object ClockOverlayController {
             return false
         }
     }
+
+    private const val TAP_SLOP_DP = 10f
+    private const val TAP_MAX_MS = 300L
+    private const val DOUBLE_TAP_MS = 350L
 }

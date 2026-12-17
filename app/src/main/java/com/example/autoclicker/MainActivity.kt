@@ -84,8 +84,11 @@ class MainActivity : Activity() {
     private fun reloadScheduleScripts() {
         scheduleScripts.clear()
         scheduleScripts.addAll(ScriptStore.loadScripts(this))
-        val clickerSteps = Prefs.loadConfig(this).steps.size
-        val names = listOf("连点器（$clickerSteps 个点位）") +
+        val clickerStepList = Prefs.loadConfig(this).steps
+        val hiddenSteps = clickerStepList.count { !it.enabled }
+        val clickerLabel = "连点器（${clickerStepList.size} 个点位" +
+            (if (hiddenSteps > 0) "，$hiddenSteps 个隐藏" else "") + "）"
+        val names = listOf(clickerLabel) +
             scheduleScripts.map { "录制器：${it.name}（${it.actions.size} 个动作）" }
         binding.scriptSpinner.adapter = ArrayAdapter(
             this,
@@ -233,7 +236,9 @@ class MainActivity : Activity() {
         binding.stepsText.text = if (config.steps.isEmpty()) {
             "暂无点位，点「添加点位」或启动后用工具条加号添加"
         } else {
-            config.steps.mapIndexed { i, s -> "${i + 1}. (${s.x}, ${s.y})" }
+            config.steps.mapIndexed { i, s ->
+                "${i + 1}. (${s.x}, ${s.y})${if (s.enabled) "" else "（已隐藏）"}"
+            }
                 .joinToString("\n")
         }
         updateLaunchButton(OverlayController.isToolbarShowing)
@@ -897,6 +902,10 @@ class MainActivity : Activity() {
         }
         if (script == null && Prefs.loadConfig(this).steps.isEmpty()) {
             toast("连点器还没有点位，先添加点位")
+            return
+        }
+        if (script == null && Prefs.loadConfig(this).steps.none { it.enabled }) {
+            toast("连点器点位全部已隐藏，长按准星恢复显示后再设定时")
             return
         }
         if (script != null && script.actions.isEmpty()) {

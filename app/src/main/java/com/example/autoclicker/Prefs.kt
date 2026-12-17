@@ -6,7 +6,9 @@ import org.json.JSONObject
 
 data class ClickStep(
     val x: Int,
-    val y: Int
+    val y: Int,
+    /** false = 已隐藏：保留点位但执行时跳过（1.7.5 新增，长按准星切换）。 */
+    val enabled: Boolean = true
 )
 
 data class TaskConfig(
@@ -73,6 +75,7 @@ object Prefs {
             array.put(JSONObject().apply {
                 put("x", step.x)
                 put("y", step.y)
+                put("enabled", step.enabled)
             })
         }
         return array
@@ -84,7 +87,14 @@ object Prefs {
             val array = JSONArray(raw ?: "[]")
             for (i in 0 until array.length()) {
                 val obj = array.getJSONObject(i)
-                steps.add(ClickStep(obj.getInt("x"), obj.getInt("y")))
+                // 旧数据没有 enabled 字段，默认显示/执行
+                steps.add(
+                    ClickStep(
+                        obj.getInt("x"),
+                        obj.getInt("y"),
+                        obj.optBoolean("enabled", true)
+                    )
+                )
             }
         } catch (_: Exception) {
             // Ignore corrupted data and use an empty step list.

@@ -47,6 +47,11 @@ class AlarmReceiver : BroadcastReceiver() {
                 "连点器没有点位",
                 "定时任务要执行的连点器还没有点位，请先添加点位。"
             )
+            config.steps.none { it.enabled } -> showNotification(
+                context,
+                "连点器点位全部已隐藏",
+                "定时任务要执行的连点器点位都已隐藏，请长按准星恢复显示。"
+            )
             else -> {
                 val powerManager =
                     context.getSystemService(PowerManager::class.java)

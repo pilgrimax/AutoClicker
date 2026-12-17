@@ -3,17 +3,20 @@ package com.example.autoclicker
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.ImageButton
+import android.widget.TextView
 import android.widget.Toast
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -24,6 +27,8 @@ import kotlin.math.roundToInt
  *    显示/隐藏标记、移动（拖动工具条）、× 关闭。
  * 2. 编号十字准星标记：每个步骤一个，可拖动到目标位置，松手保存坐标；
  *    任务运行期间标记变为不可触摸，避免挡住自动点击手势。
+ *    长按准星弹出悬浮菜单，可隐藏/恢复/删除单个点位（1.7.5 新增），
+ *    已隐藏点位显示为灰色虚线准星、执行时跳过，全部在悬浮窗操作。
  * 均用 TYPE_APPLICATION_OVERLAY（minSdk 26 起可用），需要悬浮窗权限。
  */
 object OverlayController {
@@ -40,6 +45,9 @@ object OverlayController {
     private var toolbarParams: WindowManager.LayoutParams? = null
     private var playButton: ImageButton? = null
     private var hideButton: ImageButton? = null
+
+    /** 长按准星弹出的单点位菜单（隐藏/恢复/删除），同一时刻只显示一个。 */
+    private var stepMenuView: LinearLayout? = null
 
     /** 工具条显示/隐藏变化时回调（主界面同步「启动/关闭」按钮）。 */
     var onToolbarVisibilityChanged: ((Boolean) -> Unit)? = null
@@ -75,6 +83,7 @@ object OverlayController {
      */
     fun refreshMarkers(context: Context) {
         val wm = ensureWindowManager(context)
+        dismissStepMenu()
         clearMarkers(wm)
         // 隐藏/无权限时也要同步眼睛按钮状态（主界面开关拨动后立即对齐）
         syncHideButton()
@@ -87,7 +96,7 @@ object OverlayController {
         val size = dp(app, 44)
         val running = AutoClickAccessibilityService.instance?.isRunning == true
         steps.forEachIndexed { index, step ->
-            val marker = CrosshairView(app, index + 1)
+            val marker = CrosshairView(app, index + 1, step.enabled)
             val params = overlayParams(size, size, touchable = !running).apply {
                 x = step.x - size / 2
                 y = step.y - size / 2
@@ -105,6 +114,7 @@ object OverlayController {
     }
 
     fun hideMarkers() {
+        dismissStepMenu()
         val wm = windowManager ?: return
         clearMarkers(wm)
     }
@@ -272,6 +282,11 @@ object OverlayController {
             toast(context, "没有点位，先点加号添加一个")
             return
         }
+        if (config.steps.none { it.enabled }) {
+            toast(context, "所有点位都已隐藏，长按准星可恢复显示")
+            return
+        }
+        dismissStepMenu()
         service.startTask(config)
     }
 
@@ -332,9 +347,115 @@ object OverlayController {
         toast(context, if (show) "已显示连点器点位" else "已隐藏连点器点位")
     }
 
+    // ---------- 单点位悬浮菜单（长按准星） ----------
+
+    /**
+     * 长按准星弹出菜单：隐藏/恢复、删除单个点位，全部在悬浮窗操作。
+     * 菜单贴在准星旁并钳制在屏幕内；点任一按钮或刷新标记时关闭。
+     */
+    private fun showStepMenu(index: Int, anchorX: Int, anchorY: Int) {
+        val context = appContext ?: return
+        if (AutoClickAccessibilityService.instance?.isRunning == true) return
+        val config = Prefs.loadConfig(context)
+        val step = config.steps.getOrNull(index) ?: return
+        val wm = ensureWindowManager(context)
+        dismissStepMenu()
+
+        val menu = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(context, 6), dp(context, 6), dp(context, 6), dp(context, 6))
+            setBackgroundResource(R.drawable.overlay_panel_bg)
+            elevation = dp(context, 6).toFloat()
+        }
+        fun menuItem(text: String, color: Int, action: () -> Unit): TextView =
+            TextView(context).apply {
+                this.text = text
+                textSize = 15f
+                setTextColor(color)
+                gravity = Gravity.CENTER
+                setPadding(dp(context, 18), dp(context, 10), dp(context, 18), dp(context, 10))
+                isClickable = true
+                setOnClickListener { action() }
+            }
+
+        menu.addView(
+            menuItem("点位 ${index + 1}${if (step.enabled) "" else "（已隐藏）"}",
+                UiStyle.TEXT_SECONDARY) { }
+        )
+        menu.addView(
+            menuItem(
+                if (step.enabled) "隐藏此点位" else "恢复显示",
+                UiStyle.TEXT_PRIMARY
+            ) { onToggleStepClicked(index) }
+        )
+        menu.addView(
+            menuItem("删除此点位", UiStyle.DANGER) { onDeleteStepClicked(index) }
+        )
+        menu.addView(
+            menuItem("取消", UiStyle.TEXT_SECONDARY) { dismissStepMenu() }
+        )
+
+        val (screenWidth, screenHeight) = ScreenSize.realSize(context)
+        val params = overlayParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT
+        ).apply {
+            // 菜单约 150×190dp，贴准星右下并钳制在屏幕内
+            x = anchorX.coerceIn(0, (screenWidth - dp(context, 160)).coerceAtLeast(0))
+            y = anchorY.coerceIn(0, (screenHeight - dp(context, 200)).coerceAtLeast(0))
+        }
+        try {
+            wm.addView(menu, params)
+            stepMenuView = menu
+        } catch (_: Exception) {
+            // 权限被收回等情况下静默跳过
+        }
+    }
+
+    private fun dismissStepMenu() {
+        val view = stepMenuView ?: return
+        stepMenuView = null
+        try {
+            windowManager?.removeView(view)
+        } catch (_: Exception) {
+            // 已被系统移除时忽略
+        }
+    }
+
+    /** 隐藏/恢复单个点位：隐藏后保留点位、执行时跳过，状态持久化。 */
+    private fun onToggleStepClicked(index: Int) {
+        val context = appContext ?: return
+        val config = Prefs.loadConfig(context)
+        val step = config.steps.getOrNull(index) ?: return
+        val steps = config.steps.toMutableList()
+        steps[index] = step.copy(enabled = !step.enabled)
+        Prefs.saveSteps(context, steps)
+        refreshMarkers(context)
+        toast(
+            context,
+            if (step.enabled) {
+                "点位 ${index + 1} 已隐藏，执行时跳过（长按准星可恢复）"
+            } else {
+                "点位 ${index + 1} 已恢复显示"
+            }
+        )
+    }
+
+    /** 删除单个点位，其余点位编号自动顺延。 */
+    private fun onDeleteStepClicked(index: Int) {
+        val context = appContext ?: return
+        val config = Prefs.loadConfig(context)
+        if (index !in config.steps.indices) return
+        val steps = config.steps.toMutableList().apply { removeAt(index) }
+        Prefs.saveSteps(context, steps)
+        refreshMarkers(context)
+        toast(context, "已删除点位 ${index + 1}，剩余 ${steps.size} 个")
+    }
+
     /** 任务状态变化时由辅助功能服务调用，同步播放图标和标记可触摸状态。 */
     fun updateTaskStatus(message: String?, running: Boolean) {
         mainHandler.post {
+            if (running) dismissStepMenu()
             applyPlayState(running)
             setMarkersTouchable(!running)
         }
@@ -369,12 +490,24 @@ object OverlayController {
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
     }
 
-    /** 编号十字准星：圆圈 + 十字线 + 中央编号，中心即点击坐标。 */
-    private class CrosshairView(context: Context, private val number: Int) : View(context) {
+    /**
+     * 编号十字准星：圆圈 + 十字线 + 中央编号，中心即点击坐标。
+     * 已隐藏点位（enabled = false）画成灰色虚线 + 斜线，执行时跳过，
+     * 但标记保留以便长按恢复/删除。
+     */
+    private class CrosshairView(
+        context: Context,
+        private val number: Int,
+        private val enabled: Boolean = true
+    ) : View(context) {
+        private val density = context.resources.displayMetrics.density
         private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 2.5f * context.resources.displayMetrics.density
-            color = UiStyle.PRIMARY_DARK
+            strokeWidth = 2.5f * density
+            color = if (enabled) UiStyle.PRIMARY_DARK else UiStyle.TEXT_SECONDARY
+            if (!enabled) {
+                pathEffect = DashPathEffect(floatArrayOf(6f * density, 4f * density), 0f)
+            }
         }
         private val centerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xE6FFFFFF.toInt()
@@ -385,7 +518,7 @@ object OverlayController {
             color = 0xCCFFFFFF.toInt()
         }
         private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = UiStyle.TEXT_PRIMARY
+            color = if (enabled) UiStyle.TEXT_PRIMARY else UiStyle.TEXT_SECONDARY
             textAlign = Paint.Align.CENTER
             textSize = 12f * context.resources.displayMetrics.density
             isFakeBoldText = true
@@ -409,12 +542,21 @@ object OverlayController {
             canvas.drawLine(cx, cy + tick, cx, cy + radius, ringPaint)
             val baseline = cy - (textPaint.descent() + textPaint.ascent()) / 2f
             canvas.drawText(number.toString(), cx, baseline, textPaint)
+            if (!enabled) {
+                // 已隐藏：加一条斜线，与正常点位一眼区分
+                val offset = radius * 0.72f
+                canvas.drawLine(cx - offset, cy + offset, cx + offset, cy - offset, ringPaint)
+            }
         }
 
         private fun tickRadius(radius: Float): Float = radius * 0.45f
     }
 
-    /** 准星拖动：移动窗口，松手把中心坐标写回步骤并保存。 */
+    /**
+     * 准星拖动：移动窗口，松手把中心坐标写回步骤并保存（保留隐藏状态）。
+     * 原地长按（约 0.5 秒、移动不超过阈值）弹出单点位菜单隐藏/删除；
+     * 一旦拖动就取消长按，拖动与长按互不干扰。
+     */
     private class MarkerDragListener(
         private val wm: WindowManager,
         private val view: View,
@@ -425,6 +567,13 @@ object OverlayController {
         private var downRawY = 0f
         private var startX = 0
         private var startY = 0
+        private var longPressed = false
+
+        private val longPressRunnable = Runnable {
+            longPressed = true
+            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            showStepMenu(index, params.x + view.width / 2, params.y + view.height / 2)
+        }
 
         override fun onTouch(v: View, event: MotionEvent): Boolean {
             when (event.action) {
@@ -433,9 +582,18 @@ object OverlayController {
                     downRawY = event.rawY
                     startX = params.x
                     startY = params.y
+                    longPressed = false
+                    mainHandler.postDelayed(longPressRunnable, LONG_PRESS_MS)
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    val slop = LONG_PRESS_SLOP_DP * view.resources.displayMetrics.density
+                    if (abs(event.rawX - downRawX) > slop ||
+                        abs(event.rawY - downRawY) > slop
+                    ) {
+                        mainHandler.removeCallbacks(longPressRunnable)
+                    }
+                    if (longPressed) return true
                     val (screenWidth, screenHeight) =
                         ScreenSize.realSize(view.context)
                     params.x = (startX + (event.rawX - downRawX).roundToInt())
@@ -450,7 +608,10 @@ object OverlayController {
                     return true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (abs(event.rawX - downRawX) > 2 || abs(event.rawY - downRawY) > 2) {
+                    mainHandler.removeCallbacks(longPressRunnable)
+                    if (!longPressed &&
+                        (abs(event.rawX - downRawX) > 2 || abs(event.rawY - downRawY) > 2)
+                    ) {
                         savePosition()
                     }
                     return true
@@ -464,13 +625,16 @@ object OverlayController {
             val config = Prefs.loadConfig(context)
             if (index !in config.steps.indices) return
             val steps = config.steps.toMutableList()
-            steps[index] = ClickStep(
+            steps[index] = steps[index].copy(
                 x = params.x + view.width / 2,
                 y = params.y + view.height / 2
             )
             Prefs.saveSteps(context, steps)
         }
     }
+
+    private const val LONG_PRESS_MS = 500L
+    private const val LONG_PRESS_SLOP_DP = 12f
 
     /** 工具条拖动（按住移动图标）。 */
     private class DragListener(

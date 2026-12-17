@@ -73,12 +73,22 @@ class AutoClickAccessibilityService : AccessibilityService() {
             sendStatus("没有预设步骤，请先添加点击位置")
             return
         }
+        // 已隐藏的点位保留但不执行（长按准星可恢复显示）
+        val activeSteps = config.steps.withIndex().filter { it.value.enabled }
+        if (activeSteps.isEmpty()) {
+            sendStatus("所有点位都已隐藏，长按准星可恢复显示")
+            return
+        }
 
         stopTask(notify = false, returnToStart = false)
         clearScriptState()
         val generation = ++taskGeneration
         running = true
-        sendStatus("任务开始，共 ${config.steps.size} 个步骤")
+        val hiddenCount = config.steps.size - activeSteps.size
+        sendStatus(
+            "任务开始，共 ${activeSteps.size} 个步骤" +
+                if (hiddenCount > 0) "（$hiddenCount 个已隐藏跳过）" else ""
+        )
 
         taskJob = scope.launch {
             try {
@@ -88,7 +98,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
                 var consecutiveFailures = 0
 
                 while (isActive && running && loop < totalLoops) {
-                    for ((index, step) in config.steps.withIndex()) {
+                    for ((index, step) in activeSteps) {
                         if (!running || !isActive) break
 
                         val point = randomPoint(step, config.randomRadiusPx)
