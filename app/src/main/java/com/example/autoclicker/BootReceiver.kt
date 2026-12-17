@@ -12,13 +12,10 @@ class BootReceiver : BroadcastReceiver() {
         val scheduledAt = Prefs.getScheduledAt(context)
         if (scheduledAt <= 0L) return
 
-        if (scheduledAt > System.currentTimeMillis()) {
-            // 恢复时保留原任务类型（点击器步骤或录制脚本）
-            AlarmScheduler.scheduleAt(
-                context,
-                scheduledAt,
-                Prefs.getScheduledScriptId(context)
-            )
+        val scriptId = Prefs.getScheduledScriptId(context)
+        if (scheduledAt > System.currentTimeMillis() && scriptId != 0L) {
+            // 恢复录制器脚本定时；旧版点击器定时（scriptId = 0）不恢复
+            AlarmScheduler.scheduleAt(context, scheduledAt, scriptId)
         } else {
             Prefs.clearScheduledAt(context)
         }

@@ -16,8 +16,9 @@ object AlarmScheduler {
     }
 
     /**
-     * 设置单次定时。scriptId = 0 执行点击器预设步骤，
-     * 非 0 执行该录制脚本。同一时刻只保留一个定时任务。
+     * 设置单次定时，执行 scriptId 对应的录制脚本。
+     * scriptId = 0 是 1.7.0 以前点击器步骤的旧定时，到点不再执行
+     * （见 AlarmReceiver）。同一时刻只保留一个定时任务。
      */
     fun scheduleAt(context: Context, time: Long, scriptId: Long = 0L): Boolean {
         if (!canScheduleExact(context)) return false
@@ -58,12 +59,18 @@ object AlarmScheduler {
         Prefs.clearScheduledAt(context)
     }
 
-    fun scheduleNextFromPicker(context: Context, hour: Int, minute: Int): Long {
+    /** 按时/分/秒算下一次触发时间：今天该时刻已过则顺延到明天。 */
+    fun scheduleNextFromPicker(
+        context: Context,
+        hour: Int,
+        minute: Int,
+        second: Int = 0
+    ): Long {
         val now = Calendar.getInstance()
         val target = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, hour)
             set(Calendar.MINUTE, minute)
-            set(Calendar.SECOND, 0)
+            set(Calendar.SECOND, second)
             set(Calendar.MILLISECOND, 0)
             if (!after(now)) {
                 add(Calendar.DAY_OF_YEAR, 1)

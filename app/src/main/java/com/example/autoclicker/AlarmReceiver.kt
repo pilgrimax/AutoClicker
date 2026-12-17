@@ -19,7 +19,8 @@ class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_RUN) return
 
-        // 先读任务类型再清除：scriptId 非 0 执行录制脚本，0 执行点击器步骤
+        // 先读脚本 id 再清除。scriptId = 0 是 1.7.0 以前点击器步骤的
+        // 旧定时：点击步骤已集成到录制器，旧定时到点不再执行，通知重设
         val scriptId = Prefs.getScheduledScriptId(context)
         Prefs.clearScheduledAt(context)
         val service = AutoClickAccessibilityService.instance
@@ -27,31 +28,11 @@ class AlarmReceiver : BroadcastReceiver() {
             runScheduledScript(context, service, scriptId)
             return
         }
-        val config = Prefs.loadConfig(context)
-        if (service != null && config.steps.isNotEmpty()) {
-            // RTC_WAKEUP only wakes the CPU for onReceive; keep it awake
-            // briefly so the first gesture is not lost to immediate sleep.
-            val powerManager =
-                context.getSystemService(PowerManager::class.java)
-            val wakeLock = powerManager.newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK,
-                "AutoClicker:alarm"
-            )
-            wakeLock.acquire(10_000L)
-            service.startTask(config)
-        } else if (service != null) {
-            showNotification(
-                context,
-                "没有预设步骤",
-                "定时任务已触发，但没有预设点击步骤，请先添加步骤。"
-            )
-        } else {
-            showNotification(
-                context,
-                "辅助功能服务未运行",
-                "请先开启本应用的辅助功能服务，定时任务才能执行。"
-            )
-        }
+        showNotification(
+            context,
+            "旧版定时已取消",
+            "点击步骤已集成到录制器，请到录制器选择脚本重新设置定时。"
+        )
     }
 
     private fun runScheduledScript(

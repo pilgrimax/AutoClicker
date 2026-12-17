@@ -81,7 +81,8 @@ object OverlayController {
 
         val app = appContext ?: context.applicationContext
         val steps = Prefs.loadConfig(context).steps
-        val size = dp(app, 56)
+        // 准星缩小（56dp → 44dp 窗口，绘制再内缩），仍可拖动定位
+        val size = dp(app, 44)
         val running = AutoClickAccessibilityService.instance?.isRunning == true
         steps.forEachIndexed { index, step ->
             val marker = CrosshairView(app, index + 1)
@@ -308,11 +309,11 @@ object OverlayController {
         val context = appContext ?: return
         try {
             context.startActivity(
-                Intent(context, SettingsActivity::class.java)
+                Intent(context, RecorderActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
         } catch (_: Exception) {
-            toast(context, "无法打开设置页，请回应用内点「设置」")
+            toast(context, "无法打开录制器，请回应用内点「打开录制器」")
         }
     }
 
@@ -363,7 +364,7 @@ object OverlayController {
     private class CrosshairView(context: Context, private val number: Int) : View(context) {
         private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 3f * context.resources.displayMetrics.density
+            strokeWidth = 2.5f * context.resources.displayMetrics.density
             color = UiStyle.PRIMARY_DARK
         }
         private val centerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -377,7 +378,7 @@ object OverlayController {
         private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = UiStyle.TEXT_PRIMARY
             textAlign = Paint.Align.CENTER
-            textSize = 15f * context.resources.displayMetrics.density
+            textSize = 12f * context.resources.displayMetrics.density
             isFakeBoldText = true
         }
 
@@ -385,7 +386,9 @@ object OverlayController {
             super.onDraw(canvas)
             val cx = width / 2f
             val cy = height / 2f
-            val radius = minOf(width, height) / 2f - ringPaint.strokeWidth
+            // 绘制内缩一圈：视觉准星更小，窗口触摸区保持可拖动
+            val radius = minOf(width, height) / 2f - ringPaint.strokeWidth -
+                5f * resources.displayMetrics.density
             // 白色描边垫底 + 白色中心盘，绿圈十字在亮/暗背景上都看得清
             canvas.drawCircle(cx, cy, radius, haloPaint)
             canvas.drawCircle(cx, cy, tickRadius(radius), centerPaint)

@@ -13,25 +13,33 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.ArrayAdapter
 import android.widget.Toast
 import java.io.File
 import com.example.autoclicker.databinding.ActivityMainBinding
 import java.text.SimpleDateFormat
-import java.util.Collections
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
 class MainActivity : Activity() {
 
     private lateinit var binding: ActivityMainBinding
-    private val steps = mutableListOf<ClickStep>()
-    private lateinit var stepAdapter: StepAdapter
+    // 定时卡可选的录制器脚本（与 script_spinner 顺序一致）
+    private val scheduleScripts = mutableListOf<RecordScript>()
     private val log = StringBuilder()
+    // 当前时间实时刷新（精确到秒）
+    private val clockHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val clockRunnable = object : Runnable {
+        override fun run() {
+            binding.currentTimeText.text =
+                "当前时间 ${ScheduleUi.formatClock(System.currentTimeMillis())}"
+            clockHandler.postDelayed(this, 200L)
+        }
+    }
     private var receiverRegistered = false
     // 应用内更新进行中（检查或下载）时防重复点击
     private var updateInProgress = false
-    // reloadFromPrefs 程序化设置开关时抑制监听，避免误触发提示/跳转设置
-    private var suppressSwitchListeners = false
 
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -49,94 +57,73 @@ class MainActivity : Activity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        setupStepList()
         setupButtons()
+        setupSchedulePickers()
         reloadFromPrefs()
         requestNotificationPermissionIfNeeded()
         registerStatusReceiver()
         handleInstallResultIntent(intent)
-        // 工具条在悬浮层被 × 关闭时，同步主界面「启动/关闭」按钮
-        OverlayController.onToolbarVisibilityChanged = { showing ->
-            runOnUiThread { updateLaunchButton(showing) }
-        }
-        updateLaunchButton(OverlayController.isToolbarShowing)
     }
 
-    /** 从已保存配置刷新步骤列表、参数摘要和各状态行。 */
+    /** 刷新权限状态、定时脚本列表和已设置定时状态。 */
     private fun reloadFromPrefs() {
-        val config = Prefs.loadConfig(this)
-        steps.clear()
-        steps.addAll(config.steps)
-        if (::stepAdapter.isInitialized) {
-            stepAdapter.notifyDataSetChanged()
-        }
-        binding.paramsSummary.text =
-            "当前参数：周期 ${config.intervalMs}MS · 触摸 ${config.durationMs}MS · " +
-                "执行 ${if (config.loopCount == 0) "无限" else config.loopCount.toString()} 次 · " +
-                "随机距离 ${config.randomRadiusPx}PX（在「设置」里修改）"
-        suppressSwitchListeners = true
-        binding.showMarkersCheckbox.isChecked = Prefs.getShowMarkers(this)
-        binding.crossAppSwitch.isChecked = Prefs.getCrossApp(this)
-        suppressSwitchListeners = false
         updateAccessibilityStatus()
-        updateScheduleStatus()
         updateOverlayStatus()
+        reloadScheduleScripts()
+        updateScheduleStatus()
     }
 
-    private fun setupStepList() {
-        stepAdapter = StepAdapter(
-            steps = steps,
-            onMoveUp = { position ->
-                if (position > 0) {
-                    Collections.swap(steps, position, position - 1)
-                    stepAdapter.notifyDataSetChanged()
-                    onStepsChanged()
-                }
-            },
-            onMoveDown = { position ->
-                if (position < steps.lastIndex) {
-                    Collections.swap(steps, position, position + 1)
-                    stepAdapter.notifyDataSetChanged()
-                    onStepsChanged()
-                }
-            },
-            onDelete = { position ->
-                if (position in steps.indices) {
-                    steps.removeAt(position)
-                    stepAdapter.notifyDataSetChanged()
-                    onStepsChanged()
-                }
-            }
+    /** 定时卡脚本下拉：列出全部录制器脚本，默认选已定时的那个。 */
+    private fun reloadScheduleScripts() {
+        scheduleScripts.clear()
+        scheduleScripts.addAll(ScriptStore.loadScripts(this))
+        val names = if (scheduleScripts.isEmpty()) {
+            listOf("暂无脚本（先去录制器新建）")
+        } else {
+            scheduleScripts.map { "${it.name}（${it.actions.size} 个动作）" }
+        }
+        binding.scriptSpinner.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            names
         )
-        binding.stepsList.adapter = stepAdapter
+        val scheduledId = Prefs.getScheduledScriptId(this)
+        val index = scheduleScripts.indexOfFirst { it.id == scheduledId }
+        if (index >= 0) {
+            binding.scriptSpinner.setSelection(index)
+        }
+    }
+
+    /** 时/分/秒滚轮初始化：默认当前时刻，已有定时则显示定时时刻。 */
+    private fun setupSchedulePickers() {
+        val scheduledAt = Prefs.getScheduledAt(this)
+        val initial = Calendar.getInstance().apply {
+            if (scheduledAt > System.currentTimeMillis()) {
+                timeInMillis = scheduledAt
+            }
+        }
+        ScheduleUi.setupPicker(
+            binding.hourPicker, 23, initial.get(Calendar.HOUR_OF_DAY)
+        )
+        ScheduleUi.setupPicker(
+            binding.minutePicker, 59, initial.get(Calendar.MINUTE)
+        )
+        ScheduleUi.setupPicker(
+            binding.secondPicker, 59, initial.get(Calendar.SECOND)
+        )
     }
 
     private fun setupButtons() {
-        binding.launchButton.setOnClickListener { toggleLaunch() }
-
-        binding.settingsButton.setOnClickListener {
-            startActivity(Intent(this, SettingsActivity::class.java))
+        // 点击步骤已集成到录制器：主界面只做入口、权限、定时、更新
+        binding.launchButton.setOnClickListener {
+            startActivity(Intent(this, RecorderActivity::class.java))
         }
-        binding.menuButton.setOnClickListener {
-            startActivity(Intent(this, SettingsActivity::class.java))
-        }
-        binding.archiveButton.setOnClickListener {
-            startActivity(Intent(this, ArchiveActivity::class.java))
-        }
+        binding.menuButton.setOnClickListener { showFaq() }
         binding.faqButton.setOnClickListener { showFaq() }
         binding.tabRecorder.setOnClickListener {
             startActivity(Intent(this, RecorderActivity::class.java))
         }
-        binding.tabClicker.setOnClickListener { /* 已在点击器页 */ }
-
-        binding.crossAppSwitch.setOnCheckedChangeListener { _, isChecked ->
-            if (suppressSwitchListeners) return@setOnCheckedChangeListener
-            Prefs.saveCrossApp(this, isChecked)
-            appendStatus(
-                if (isChecked) "跨应用支持已开启：悬浮工具条在其他应用上方保持显示"
-                else "跨应用支持已关闭"
-            )
-        }
+        binding.tabClicker.setOnClickListener { /* 已在首页 */ }
 
         binding.enableAccessibilityButton.setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -159,44 +146,12 @@ class MainActivity : Activity() {
             openOverlayPermissionSettings()
         }
 
-        binding.addStepButton.setOnClickListener {
-            val intent = Intent(this, PositionPickerActivity::class.java)
-            startActivityForResult(intent, REQUEST_PICK_POSITION)
-        }
-
-        binding.clearStepsButton.setOnClickListener {
-            steps.clear()
-            stepAdapter.notifyDataSetChanged()
-            onStepsChanged()
-            appendStatus("已清空全部步骤")
-        }
-
-        binding.showMarkersCheckbox.setOnCheckedChangeListener { _, isChecked ->
-            if (suppressSwitchListeners) return@setOnCheckedChangeListener
-            Prefs.saveShowMarkers(this, isChecked)
-            if (isChecked && !OverlayController.canDrawOverlays(this)) {
-                toast("显示点位标记需要悬浮窗权限")
-                openOverlayPermissionSettings()
-            }
-            OverlayController.refreshMarkers(this)
-        }
-
-        binding.startButton.setOnClickListener { startTaskInApp() }
-
-        binding.stopButton.setOnClickListener {
-            val service = AutoClickAccessibilityService.instance
-            if (service == null) {
-                appendStatus("辅助功能服务未运行")
-            } else {
-                service.stopTask()
-            }
-        }
-
         binding.scheduleButton.setOnClickListener { scheduleTask() }
 
         binding.cancelScheduleButton.setOnClickListener {
             AlarmScheduler.cancel(this)
             appendStatus("已取消定时任务")
+            updateScheduleStatus()
         }
 
         binding.versionText.text = "当前版本：${AppUpdater.currentVersionName(this)}"
@@ -589,66 +544,37 @@ class MainActivity : Activity() {
         }
     }
 
-    /** 「启动」显示悬浮工具条+准星标记；「关闭」收起（同时停任务）。 */
-    private fun toggleLaunch() {
-        if (OverlayController.isToolbarShowing) {
-            AutoClickAccessibilityService.instance?.stopTask()
-            OverlayController.hideToolbar()
-            appendStatus("悬浮工具条已关闭")
-            return
-        }
-        if (!isAccessibilityEnabled()) {
-            toast("请先开启辅助功能权限")
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            return
-        }
-        if (!OverlayController.canDrawOverlays(this)) {
-            toast("启动悬浮工具条需要先授予悬浮窗权限")
-            openOverlayPermissionSettings()
-            return
-        }
-        if (OverlayController.showToolbar(this)) {
-            appendStatus("悬浮工具条已显示：加号添加点位，拖动准星定位，播放按钮开始执行")
-        } else {
-            toast("悬浮工具条显示失败，请检查悬浮窗权限")
-        }
-        updateLaunchButton(OverlayController.isToolbarShowing)
-    }
-
-    private fun updateLaunchButton(showing: Boolean) {
-        binding.launchButton.text = if (showing) "关闭" else "启动"
-        binding.launchButton.setBackgroundResource(
-            if (showing) R.drawable.btn_red else R.drawable.btn_green
-        )
-    }
-
     private fun showFaq() {
         AlertDialog.Builder(this)
             .setTitle("常见问题")
             .setMessage(
-                "1. 点「启动」没反应？\n" +
+                "1. 点「打开录制器」没反应？\n" +
                     "先确认辅助功能已开启、悬浮窗权限已授予（本页「权限」区有状态和入口）。\n\n" +
                     "2. 辅助功能开关是灰的？\n" +
                     "侧载应用受「受限设置」限制：系统设置 → 应用 → 任务自动点击器 → " +
                     "权限管理 → 右上角菜单 →「允许应用获取权限」，再回辅助功能开启。\n\n" +
-                    "3. 怎么添加和调整点位？\n" +
-                    "启动后点工具条的加号增加编号准星，拖动准星到目标位置松手即保存；" +
-                    "减号删除最后一个点位；眼睛图标显示/隐藏标记；拖动图标移动工具条。\n\n" +
+                    "3. 以前的点击步骤去哪了？\n" +
+                    "点击步骤已集成到录制器：新建脚本后点录制窗的加号，" +
+                    "可手动添加点击/上滑/下滑步骤，拖动编号标记定位，" +
+                    "每行编辑按钮可改间隔、时长和坐标；也可以直接录制手势。\n\n" +
                     "4. 点位点不准？\n" +
-                    "坐标是屏幕绝对坐标，横竖屏切换或改显示大小后要重新拖准星定位；" +
-                    "随机距离设为 0 可精确点击。\n\n" +
+                    "坐标是屏幕绝对坐标，横竖屏切换或改显示大小后要重新拖标记定位；" +
+                    "通用设置里随机距离设为 0 可精确点击。\n\n" +
                     "5. 定时到点没执行？\n" +
-                    "定时执行需要亮屏解锁，并把本应用加入电池优化白名单/允许自启动。\n\n" +
-                    "6. 工具条在其他应用里不见了？\n" +
-                    "确认「跨应用支持」已开启、悬浮窗权限没被系统收回；" +
-                    "部分国产 ROM 还要在系统管家允许「显示在其他应用上层」。\n\n" +
+                    "定时精确到秒，执行需要亮屏解锁，并把本应用加入电池优化" +
+                    "白名单/允许自启动。主界面定时卡、脚本列表和录制窗的" +
+                    "时钟图标都能设置，同一时刻只保留一个定时。\n\n" +
+                    "6. 录制窗在其他应用里不见了？\n" +
+                    "确认悬浮窗权限没被系统收回；部分国产 ROM 还要在系统管家" +
+                    "允许「显示在其他应用上层」。回放执行时录制窗会关闭、" +
+                    "只留底部「停止」按钮，结束自动恢复。\n\n" +
                     "7. 录制时目标应用为什么没反应？\n" +
                     "录制层会拦截触摸只做记录，不会传到目标应用（同类录制器通病）；" +
                     "停止录制并保存后，点播放才会按轨迹和间隔回放。\n\n" +
                     "8. 怎么更新到新版？\n" +
                     "主界面「应用更新」点「检查更新」，有新版会下载并弹系统安装确认。" +
                     "首次更新需按提示允许本应用「安装未知应用」。更新走系统会话安装，" +
-                    "不会触发受限设置，点位和脚本数据保留。下载好的更新包会保留，" +
+                    "不会触发受限设置，脚本数据保留。下载好的更新包会保留，" +
                     "退出安装或安装失败后再点「检查更新」直接安装、不用重新下载；" +
                     "若提示签名不一致，需按弹窗引导卸载旧版后重装（数据会丢）。"
             )
@@ -656,34 +582,26 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun startTaskInApp() {
-        if (!isAccessibilityEnabled()) {
-            toast("请先开启辅助功能权限")
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            return
-        }
-        val config = Prefs.loadConfig(this)
-        if (config.steps.isEmpty()) {
-            toast("请先添加至少一个点击步骤")
-            return
-        }
-        val service = AutoClickAccessibilityService.instance
-        if (service == null) {
-            toast("辅助功能服务尚未连接，请稍后重试")
-            return
-        }
-        service.startTask(config)
-    }
-
+    /**
+     * 主界面定时卡：选录制器脚本 + 时/分/秒（精确到秒），
+     * 复用精确闹钟机制；今天该时刻已过自动顺延到明天。
+     */
     private fun scheduleTask() {
         if (!isAccessibilityEnabled()) {
             toast("请先开启辅助功能权限")
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             return
         }
-        val config = Prefs.loadConfig(this)
-        if (config.steps.isEmpty()) {
-            toast("请先添加至少一个点击步骤")
+        val script = scheduleScripts.getOrNull(
+            binding.scriptSpinner.selectedItemPosition
+        )
+        if (script == null) {
+            toast("暂无脚本，先去录制器新建一个")
+            startActivity(Intent(this, RecorderActivity::class.java))
+            return
+        }
+        if (script.actions.isEmpty()) {
+            toast("脚本「${script.name}」还没有动作，先录制或手动添加")
             return
         }
         if (!AlarmScheduler.canScheduleExact(this)) {
@@ -704,20 +622,17 @@ class MainActivity : Activity() {
         }
         val time = AlarmScheduler.scheduleNextFromPicker(
             this,
-            binding.timePicker.hour,
-            binding.timePicker.minute
+            binding.hourPicker.value,
+            binding.minutePicker.value,
+            binding.secondPicker.value
         )
-        if (AlarmScheduler.scheduleAt(this, time)) {
-            appendStatus("已设置定时开始：${formatTime(time)}")
+        if (AlarmScheduler.scheduleAt(this, time, script.id)) {
+            appendStatus("已设置定时开始：${formatTime(time)} 执行「${script.name}」")
             toast("定时任务已设置")
+            updateScheduleStatus()
         } else {
             toast("定时任务设置失败")
         }
-    }
-
-    private fun onStepsChanged() {
-        Prefs.saveSteps(this, steps.toList())
-        OverlayController.refreshMarkers(this)
     }
 
     private fun openOverlayPermissionSettings() {
@@ -742,7 +657,7 @@ class MainActivity : Activity() {
         binding.overlayStatus.text = if (granted) {
             "悬浮窗权限：已授予"
         } else {
-            "悬浮窗权限：未授予（工具条和点位标记需要）"
+            "悬浮窗权限：未授予（录制窗和动作标记需要）"
         }
     }
 
@@ -769,8 +684,19 @@ class MainActivity : Activity() {
 
     private fun updateScheduleStatus() {
         val scheduledAt = Prefs.getScheduledAt(this)
-        if (scheduledAt > System.currentTimeMillis() && log.isEmpty()) {
-            binding.statusText.text = "状态：已设置定时 ${formatTime(scheduledAt)}"
+        val scriptId = Prefs.getScheduledScriptId(this)
+        binding.scheduleStatus.text = when {
+            scheduledAt > System.currentTimeMillis() && scriptId != 0L -> {
+                val name = scheduleScripts.firstOrNull { it.id == scriptId }?.name
+                    ?: ScriptStore.findScript(this, scriptId)?.name
+                    ?: "脚本"
+                "已设置定时：${formatTime(scheduledAt)} 执行「$name」" +
+                    "（同一时刻只保留一个定时）"
+            }
+            scheduledAt > System.currentTimeMillis() ->
+                "旧版点击器定时已取消，请重新选择脚本设置定时"
+            else ->
+                "未设置定时；今天该时刻已过则顺延到明天，定时执行需要亮屏解锁。"
         }
     }
 
@@ -823,43 +749,29 @@ class MainActivity : Activity() {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_PICK_POSITION && resultCode == RESULT_OK) {
-            val x = data?.getIntExtra(PositionPickerActivity.EXTRA_X, -1) ?: -1
-            val y = data?.getIntExtra(PositionPickerActivity.EXTRA_Y, -1) ?: -1
-            if (x >= 0 && y >= 0) {
-                steps.add(ClickStep(x, y))
-                stepAdapter.notifyDataSetChanged()
-                onStepsChanged()
-                appendStatus("已添加步骤 ${steps.size}：($x, $y)")
-            }
-        }
-    }
-
     override fun onResume() {
         super.onResume()
-        // 设置页/存档页/悬浮层可能改过配置与点位，回来统一刷新
+        // 录制器页可能新建/改过脚本或定时，回来统一刷新
         reloadFromPrefs()
-        updateLaunchButton(OverlayController.isToolbarShowing)
-        if (OverlayController.isToolbarShowing) {
-            OverlayController.refreshMarkers(this)
-        }
+        clockHandler.removeCallbacks(clockRunnable)
+        clockHandler.post(clockRunnable)
+    }
+
+    override fun onPause() {
+        clockHandler.removeCallbacks(clockRunnable)
+        super.onPause()
     }
 
     override fun onDestroy() {
+        clockHandler.removeCallbacks(clockRunnable)
         if (receiverRegistered) {
             unregisterReceiver(statusReceiver)
             receiverRegistered = false
-        }
-        if (OverlayController.onToolbarVisibilityChanged != null) {
-            OverlayController.onToolbarVisibilityChanged = null
         }
         super.onDestroy()
     }
 
     companion object {
-        private const val REQUEST_PICK_POSITION = 3001
         private const val REQUEST_NOTIFICATIONS = 3002
     }
 }

@@ -2,12 +2,10 @@ package com.example.autoclicker
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.app.TimePickerDialog
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -20,13 +18,13 @@ import android.widget.Toast
 import com.example.autoclicker.databinding.ActivityRecorderBinding
 import com.example.autoclicker.databinding.ItemScriptBinding
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
 /**
  * 录制器页：脚本列表（播放/编辑/定时/删除/导出），右下加号新建脚本并
- * 打开录制悬浮窗；点脚本行打开录制窗继续录制/调整。底部页签切回点击器。
+ * 打开录制悬浮窗；点脚本行打开录制窗继续录制/手动添加/调整。
+ * 点击步骤已集成到录制器（手动添加点击/滑动），底部页签切回首页。
  */
 class RecorderActivity : Activity() {
 
@@ -65,7 +63,7 @@ class RecorderActivity : Activity() {
 
         binding.newScriptButton.setOnClickListener { createScript() }
         binding.menuButton.setOnClickListener {
-            toast("点脚本行打开录制窗；铅笔图标改名/通用设置；时钟图标定时执行；导出图标导出 JSON")
+            toast("点脚本行打开录制窗（可录制或手动添加点击/滑动）；铅笔图标改名/通用设置；时钟图标定时执行（精确到秒）；导出图标导出 JSON")
         }
         binding.tabClicker.setOnClickListener { finish() }
         binding.tabRecorder.setOnClickListener { /* 已在录制器页 */ }
@@ -105,7 +103,7 @@ class RecorderActivity : Activity() {
             val name = scripts.firstOrNull { it.id == scriptId }?.name ?: "脚本"
             binding.statusText.text =
                 "已设置定时：${formatTime(scheduledAt)} 执行「$name」" +
-                    "（点该脚本的时钟图标可改时间；点击器页可取消定时）"
+                    "（点该脚本的时钟图标可改时间或取消定时）"
         }
     }
 
@@ -137,7 +135,7 @@ class RecorderActivity : Activity() {
         }
         if (!RecorderController.ensurePermissions(this)) return
         if (script.actions.isEmpty()) {
-            toast("脚本还没有动作，点脚本行打开录制窗先录制")
+            toast("脚本还没有动作，点脚本行打开录制窗先录制或手动添加")
             return
         }
         if (service == null) {
@@ -183,49 +181,16 @@ class RecorderActivity : Activity() {
             .show()
     }
 
+    /** 脚本定时（精确到秒，弹窗顶部实时显示当前时间）。 */
     private fun scheduleScript(script: RecordScript) {
-        if (!RecorderController.isAccessibilityEnabled(this)) {
-            toast("请先开启辅助功能权限")
-            RecorderController.openAccessibilitySettings(this)
-            return
-        }
-        if (script.actions.isEmpty()) {
-            toast("脚本还没有动作，先录制再设定时")
-            return
-        }
-        if (!AlarmScheduler.canScheduleExact(this)) {
-            toast("请允许本应用使用精确闹钟")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                try {
-                    startActivity(
-                        Intent(
-                            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                            Uri.parse("package:$packageName")
-                        )
-                    )
-                } catch (_: Exception) {
-                    toast("请在系统设置中手动允许精确闹钟")
-                }
+        ScheduleUi.showScheduleDialog(this, script, asOverlay = false) { time ->
+            binding.statusText.text = if (time != null) {
+                "已设置定时：${formatTime(time)} 执行「${script.name}」"
+            } else {
+                "已取消定时任务"
             }
-            return
+            reloadScripts()
         }
-        val now = Calendar.getInstance()
-        TimePickerDialog(
-            this,
-            { _, hour, minute ->
-                val time = AlarmScheduler.scheduleNextFromPicker(this, hour, minute)
-                if (AlarmScheduler.scheduleAt(this, time, script.id)) {
-                    binding.statusText.text =
-                        "已设置定时：${formatTime(time)} 执行「${script.name}」"
-                    toast("定时任务已设置")
-                } else {
-                    toast("定时任务设置失败")
-                }
-            },
-            now.get(Calendar.HOUR_OF_DAY),
-            now.get(Calendar.MINUTE),
-            true
-        ).show()
     }
 
     private fun deleteScript(script: RecordScript) {
@@ -272,7 +237,7 @@ class RecorderActivity : Activity() {
     }
 
     private fun formatTime(time: Long): String =
-        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(time))
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(time))
 
     private fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()

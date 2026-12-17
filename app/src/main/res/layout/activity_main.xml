@@ -23,26 +23,13 @@
             android:orientation="vertical" android:padding="@dimen/page_padding">
             <Button android:id="@+id/launch_button" android:layout_width="match_parent" android:layout_height="60dp"
                 android:background="@drawable/btn_green" android:fontFamily="sans-serif-medium"
-                android:text="启动" android:textColor="#FFFFFF" android:textSize="19sp" />
-            <Button android:id="@+id/settings_button" android:layout_width="match_parent" android:layout_height="54dp"
-                android:layout_marginTop="12dp" android:background="@drawable/btn_white" android:fontFamily="sans-serif-medium"
-                android:text="设置" android:textColor="@color/primary_dark" android:textSize="16sp" />
-            <Button android:id="@+id/archive_button" android:layout_width="match_parent" android:layout_height="54dp"
-                android:layout_marginTop="10dp" android:background="@drawable/btn_white" android:fontFamily="sans-serif-medium"
-                android:text="存档" android:textColor="@color/primary_dark" android:textSize="16sp" />
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="12dp" android:background="@drawable/card_bg" android:elevation="1dp"
-                android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="@dimen/card_padding" android:paddingVertical="12dp">
-                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-                    android:text="跨应用支持" android:textColor="@color/text_primary" android:textSize="16sp" />
-                <Switch android:id="@+id/cross_app_switch" android:layout_width="wrap_content" android:layout_height="wrap_content" />
-            </LinearLayout>
+                android:text="打开录制器" android:textColor="#FFFFFF" android:textSize="19sp" />
             <Button android:id="@+id/faq_button" android:layout_width="match_parent" android:layout_height="54dp"
                 android:layout_marginTop="10dp" android:background="@drawable/btn_white" android:fontFamily="sans-serif-medium"
                 android:text="常见问题" android:textColor="@color/primary_dark" android:textSize="16sp" />
             <TextView style="@style/TextAppearance.AutoClicker.Secondary" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:layout_marginTop="12dp" android:layout_marginHorizontal="4dp"
-                android:text="点「启动」后屏幕左侧出现悬浮工具条：加号添加点位、拖动编号准星到目标位置、播放按钮开始执行。请仅在获得授权的设备和应用中使用。" />
+                android:text="点击步骤已集成到录制器：新建脚本后可录制手势，也可点加号手动添加点击/滑动步骤，拖动编号标记定位，播放或定时执行。请仅在获得授权的设备和应用中使用。" />
             
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/section_gap" android:background="@drawable/card_bg"
@@ -54,7 +41,7 @@
                 <TextView android:id="@+id/accessibility_status" style="@style/TextAppearance.AutoClicker.Secondary"
                     android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp"
                     android:layout_marginHorizontal="4dp" android:text="辅助功能状态：未开启" /><Button android:id="@+id/overlay_permission_button" android:layout_width="match_parent" android:layout_height="50dp"
-                android:layout_marginTop="8dp" android:background="@drawable/btn_tint" android:text="授予悬浮窗权限（工具条/点位标记）" android:textColor="@color/primary_dark" />
+                android:layout_marginTop="8dp" android:background="@drawable/btn_tint" android:text="授予悬浮窗权限（录制窗/动作标记）" android:textColor="@color/primary_dark" />
                 <TextView android:id="@+id/overlay_status" style="@style/TextAppearance.AutoClicker.Secondary"
                     android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp"
                     android:layout_marginHorizontal="4dp" android:text="悬浮窗权限：未授予" /><Button android:id="@+id/battery_button" android:layout_width="match_parent" android:layout_height="50dp"
@@ -65,38 +52,44 @@
                 android:layout_marginTop="@dimen/section_gap" android:background="@drawable/card_bg"
                 android:elevation="1dp" android:orientation="vertical" android:padding="@dimen/card_padding">
                 <TextView style="@style/TextAppearance.AutoClicker.Title" android:layout_width="wrap_content"
-                    android:layout_height="wrap_content" android:text="点击步骤" />
+                    android:layout_height="wrap_content" android:text="定时开始（录制器脚本）" />
                 
-                <TextView android:id="@+id/params_summary" style="@style/TextAppearance.AutoClicker.Secondary"
-                    android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp"
-                    android:background="@drawable/status_bg" android:padding="10dp" /><Button android:id="@+id/add_step_button" android:layout_width="match_parent" android:layout_height="50dp"
-                android:layout_marginTop="12dp" android:background="@drawable/btn_tint" android:text="拾取并添加点击位置" android:textColor="@color/primary_dark" /><Button android:id="@+id/clear_steps_button" android:layout_width="match_parent" android:layout_height="50dp"
-                android:layout_marginTop="8dp" android:background="@drawable/btn_outline_danger" android:text="清空步骤" android:textColor="@color/danger" />
-                <ListView android:id="@+id/steps_list" android:layout_width="match_parent" android:layout_height="220dp"
-                    android:layout_marginTop="10dp" android:divider="@color/divider" android:dividerHeight="1dp"
-                    android:listSelector="@drawable/list_item_bg" />
-                <CheckBox android:id="@+id/show_markers_checkbox" android:layout_width="match_parent"
+                <TextView android:id="@+id/current_time_text" android:layout_width="match_parent"
                     android:layout_height="wrap_content" android:layout_marginTop="8dp"
-                    android:text="显示点位标记（编号十字准星，可拖动）" />
+                    android:fontFamily="sans-serif-medium" android:gravity="center"
+                    android:text="当前时间 --:--:--" android:textColor="@color/text_primary"
+                    android:textSize="20sp" />
+                <TextView style="@style/TextAppearance.AutoClicker.Secondary" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:layout_marginTop="10dp"
+                    android:layout_marginHorizontal="4dp" android:text="选择要定时执行的脚本" />
+                <Spinner android:id="@+id/script_spinner" android:layout_width="match_parent"
+                    android:layout_height="50dp" android:layout_marginTop="4dp"
+                    android:background="@drawable/input_bg" android:paddingHorizontal="12dp" />
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp" android:orientation="horizontal">
-                    <Button android:id="@+id/start_button" android:layout_width="0dp" android:layout_height="50dp"
-                        android:layout_weight="1" android:background="@drawable/btn_green"
-                        android:text="应用内开始执行" android:textColor="#FFFFFF" />
-                    <Button android:id="@+id/stop_button" android:layout_width="0dp" android:layout_height="50dp"
-                        android:layout_marginStart="10dp" android:layout_weight="1"
-                        android:background="@drawable/btn_outline_danger" android:text="立即停止" android:textColor="@color/danger" />
+                    android:layout_marginTop="4dp" android:gravity="center" android:orientation="horizontal">
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+                        android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+                        <NumberPicker android:id="@+id/hour_picker" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                            android:text="时" android:textColor="@color/text_secondary" android:textSize="13sp" />
+                    </LinearLayout>
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+                        android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+                        <NumberPicker android:id="@+id/minute_picker" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                            android:text="分" android:textColor="@color/text_secondary" android:textSize="13sp" />
+                    </LinearLayout>
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+                        android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
+                        <NumberPicker android:id="@+id/second_picker" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                            android:text="秒" android:textColor="@color/text_secondary" android:textSize="13sp" />
+                    </LinearLayout>
                 </LinearLayout>
-            </LinearLayout>
-            
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/section_gap" android:background="@drawable/card_bg"
-                android:elevation="1dp" android:orientation="vertical" android:padding="@dimen/card_padding">
-                <TextView style="@style/TextAppearance.AutoClicker.Title" android:layout_width="wrap_content"
-                    android:layout_height="wrap_content" android:text="定时开始" />
-                
-                <TimePicker android:id="@+id/time_picker" android:layout_width="match_parent"
-                    android:layout_height="wrap_content" android:layout_marginTop="6dp" android:timePickerMode="spinner" /><Button android:id="@+id/schedule_button" android:layout_width="match_parent" android:layout_height="50dp"
+                <TextView android:id="@+id/schedule_status" style="@style/TextAppearance.AutoClicker.Secondary"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp" android:layout_marginHorizontal="4dp"
+                    android:text="未设置定时；今天该时刻已过则顺延到明天，定时执行需要亮屏解锁。" /><Button android:id="@+id/schedule_button" android:layout_width="match_parent" android:layout_height="50dp"
                 android:layout_marginTop="8dp" android:background="@drawable/btn_tint" android:text="设置定时开始" android:textColor="@color/primary_dark" /><Button android:id="@+id/cancel_schedule_button" android:layout_width="match_parent" android:layout_height="50dp"
                 android:layout_marginTop="8dp" android:background="@drawable/btn_outline_danger" android:text="取消定时" android:textColor="@color/danger" />
             </LinearLayout>
@@ -135,7 +128,7 @@
         <TextView android:id="@+id/tab_clicker" android:layout_width="0dp" android:layout_height="match_parent"
             android:layout_margin="6dp" android:layout_weight="1" android:background="@drawable/tab_selected_bg"
             android:drawablePadding="2dp" android:drawableTint="@color/primary_dark" android:drawableTop="@drawable/ic_target"
-            android:gravity="center" android:fontFamily="sans-serif-medium" android:text="点击器" android:textColor="@color/primary_dark" android:textSize="12sp" />
+            android:gravity="center" android:fontFamily="sans-serif-medium" android:text="首页" android:textColor="@color/primary_dark" android:textSize="12sp" />
         <TextView android:id="@+id/tab_recorder" android:layout_width="0dp" android:layout_height="match_parent"
             android:layout_margin="6dp" android:layout_weight="1" 
             android:drawablePadding="2dp" android:drawableTint="@color/text_secondary" android:drawableTop="@drawable/ic_recorder_tab"

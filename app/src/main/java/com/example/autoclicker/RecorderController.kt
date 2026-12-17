@@ -31,7 +31,9 @@ import kotlin.math.roundToInt
 /**
  * 录制器悬浮层（1.3 起，交互结构参考常见录制器）：
  * 1. 录制悬浮窗：标题栏（脚本名、保存、拖动、关闭）+ 左侧竖排图标
- *    （录制圆点、播放、＋ 添加动作、隐藏标记、齿轮通用设置）+ 动作列表。
+ *    （录制圆点、播放、＋ 手动添加点击/滑动步骤、隐藏标记、
+ *    齿轮通用设置、时钟定时执行精确到秒）+ 动作列表。
+ *    点击步骤已集成到录制器，不用录制也能手动添加。
  * 2. 全屏透明录制层：点录制后铺满屏幕捕获触摸序列（按下/移动/抬起的
  *    坐标与时间间隔）。录制层会拦截触摸，目标应用收不到——这是同类
  *    录制器的通病；停止录制后回放时用 dispatchGesture 按轨迹重放。
@@ -252,9 +254,10 @@ object RecorderController {
 
         val record = iconButton(R.drawable.ic_record, "开始/停止录制", UiStyle.DANGER)
         val play = iconButton(R.drawable.ic_play, "播放/停止脚本", UiStyle.PRIMARY_DARK)
-        val add = iconButton(R.drawable.ic_plus, "添加点击动作（长按删除最后一个）")
+        val add = iconButton(R.drawable.ic_plus, "手动添加点击/滑动步骤（长按删除最后一个）")
         val hide = iconButton(R.drawable.ic_eye, "显示/隐藏动作标记")
         val gear = iconButton(R.drawable.ic_settings, "通用设置")
+        val schedule = iconButton(R.drawable.ic_schedule, "定时执行（精确到秒）")
 
         val iconColumn = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
@@ -264,6 +267,7 @@ object RecorderController {
             addView(add)
             addView(hide)
             addView(gear)
+            addView(schedule)
         }
 
         val status = TextView(app).apply {
@@ -323,6 +327,7 @@ object RecorderController {
         }
         hide.setOnClickListener { toggleMarkers() }
         gear.setOnClickListener { openSettings() }
+        schedule.setOnClickListener { openSchedule() }
         val drag = PanelDragListener(wm, panel, params)
         move.setOnTouchListener(drag)
         titleBar.setOnTouchListener(drag)
@@ -338,7 +343,7 @@ object RecorderController {
             recordButton = record
             playButton = play
             hideButton = hide
-            refreshPanel("点录制按钮开始录制，或点加号添加点击动作")
+            refreshPanel("点录制按钮开始录制，或点加号手动添加点击/滑动步骤")
             refreshMarkers()
             true
         } catch (_: Exception) {
@@ -610,18 +615,44 @@ object RecorderController {
         }
         val current = script ?: return
         if (current.actions.isEmpty()) {
-            toast(context, "没有动作，先录制或点加号添加")
+            toast(context, "没有动作，先录制或点加号手动添加")
             return
         }
         service.startScript(current)
     }
 
+    /**
+     * 手动添加步骤（点击步骤集成到录制器，不用录制也能加）：
+     * 点加号弹出选择，可加点击、上滑、下滑；新动作放在屏幕中央附近，
+     * 拖动编号标记定位，编辑按钮改间隔/时长/坐标。
+     */
     private fun addManualAction() {
         val context = appContext ?: return
         if (recording) {
             toast(context, "录制中不能手动添加，先停止录制")
             return
         }
+        if (script == null) return
+        val dialog = AlertDialog.Builder(context)
+            .setTitle("手动添加步骤")
+            .setItems(arrayOf("添加点击", "添加上滑", "添加下滑")) { _, which ->
+                when (which) {
+                    0 -> addManualClick()
+                    1 -> addManualSwipe(up = true)
+                    else -> addManualSwipe(up = false)
+                }
+            }
+            .setNegativeButton("取消", null)
+            .create()
+        dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        dialog.show()
+    }
+
+    private fun manualDelay(current: RecordScript): Long =
+        if (current.actions.isEmpty()) 0L else current.settings.intervalMs
+
+    private fun addManualClick() {
+        val context = appContext ?: return
         val current = script ?: return
         val (screenWidth, screenHeight) = ScreenSize.realSize(context)
         val offset = (current.actions.size % 6) * dp(context, 36)
@@ -636,16 +667,75 @@ object RecorderController {
                 )
             ),
             durationMs = current.settings.durationMs,
-            delayBeforeMs = if (current.actions.isEmpty()) {
-                0L
-            } else {
-                current.settings.intervalMs
-            }
+            delayBeforeMs = manualDelay(current)
         )
         script = current.copy(actions = current.actions + action)
         if (!markersVisible) markersVisible = true
-        markDirty("已添加点击动作 ${script?.actions?.size ?: 0}，拖动编号标记定位")
+        markDirty("已添加点击步骤 ${script?.actions?.size ?: 0}，拖动编号标记定位")
         refreshMarkers()
+    }
+
+    /** 手动添加滑动：屏幕中央竖直轨迹，拖标记整体平移，编辑改起止坐标。 */
+    private fun addManualSwipe(up: Boolean) {
+        val context = appContext ?: return
+        val current = script ?: return
+        val (screenWidth, screenHeight) = ScreenSize.realSize(context)
+        val offset = (current.actions.size % 6) * dp(context, 36)
+        val centerX = (screenWidth / 2 + offset).coerceIn(0, screenWidth - 1)
+        val centerY = (screenHeight / 2 + offset).coerceIn(0, screenHeight - 1)
+        val halfLength = dp(context, 140)
+        val startY = if (up) centerY + halfLength else centerY - halfLength
+        val endY = if (up) centerY - halfLength else centerY + halfLength
+        val points = (0..8).map { i ->
+            ScriptPoint(
+                x = centerX,
+                y = (startY + (endY - startY) * i / 8)
+                    .coerceIn(0, screenHeight - 1)
+            )
+        }
+        val action = ScriptAction(
+            type = ScriptAction.TYPE_SWIPE,
+            points = points,
+            durationMs = current.settings.swipeDurationMs,
+            delayBeforeMs = manualDelay(current)
+        )
+        script = current.copy(actions = current.actions + action)
+        if (!markersVisible) markersVisible = true
+        markDirty(
+            "已添加${if (up) "上滑" else "下滑"}步骤 " +
+                "${script?.actions?.size ?: 0}，拖动编号标记定位，编辑可改起止坐标"
+        )
+        refreshMarkers()
+    }
+
+    /**
+     * 录制窗内定时执行（精确到秒，弹窗顶部实时显示当前时间）。
+     * 定时到点按存储中的脚本执行，未保存改动先落盘再设置。
+     */
+    private fun openSchedule() {
+        val context = appContext ?: return
+        if (recording) {
+            toast(context, "录制中，先停止录制再设定时")
+            return
+        }
+        val current = script ?: return
+        if (current.actions.isEmpty()) {
+            toast(context, "没有动作，先录制或点加号手动添加再设定时")
+            return
+        }
+        if (dirty) {
+            saveScript(showToast = false)
+        }
+        val saved = script ?: current
+        ScheduleUi.showScheduleDialog(context, saved, asOverlay = true) { time ->
+            refreshPanel(
+                if (time != null) {
+                    "已设置定时：${ScheduleUi.formatDateTime(time)} 执行「${saved.name}」"
+                } else {
+                    "已取消定时任务"
+                }
+            )
+        }
     }
 
     private fun removeLastAction() {
@@ -1045,7 +1135,8 @@ object RecorderController {
         if (panelView == null || recording || playbackActive || !markersVisible) return
         if (!canDrawOverlays(context)) return
 
-        val size = dp(context, 40)
+        // 标记缩小（40dp → 32dp），仍可拖动定位
+        val size = dp(context, 32)
         val running = AutoClickAccessibilityService.instance?.isRunning == true
         current.actions.forEachIndexed { index, action ->
             val first = action.points.first()
@@ -1053,7 +1144,7 @@ object RecorderController {
                 text = (index + 1).toString()
                 gravity = Gravity.CENTER
                 setTextColor(UiStyle.WHITE)
-                textSize = 14f
+                textSize = 12f
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
                 setBackgroundResource(R.drawable.step_number_bg)
                 contentDescription = "动作 ${index + 1} 标记"
@@ -1248,7 +1339,7 @@ object RecorderController {
         private val numberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFFFFFFFF.toInt()
             textAlign = Paint.Align.CENTER
-            textSize = 13f * density
+            textSize = 11f * density
             isFakeBoldText = true
         }
 
@@ -1297,7 +1388,7 @@ object RecorderController {
                     canvas.drawPath(path, trailPaint)
                 }
                 val first = action.points.first()
-                val radius = 14f * density
+                val radius = 10f * density
                 canvas.drawCircle(viewX(first), viewY(first), radius, dotPaint)
                 val textBaseline = viewY(first) -
                     (numberPaint.descent() + numberPaint.ascent()) / 2f
@@ -1323,7 +1414,7 @@ object RecorderController {
                 canvas.drawCircle(
                     viewX(last),
                     viewY(last),
-                    8f * density,
+                    6f * density,
                     dotPaint
                 )
             }

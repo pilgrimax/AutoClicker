@@ -23,9 +23,9 @@
             android:orientation="vertical" android:padding="@dimen/page_padding">
             <TextView style="@style/TextAppearance.AutoClicker.Secondary" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:background="@drawable/status_bg" android:padding="12dp"
-                android:text="点右下加号新建脚本，打开录制悬浮窗后点录制按钮录一段手势，保存后可按次数、间隔或定时回放。录制时触摸会被记录、不会传到目标应用。" />
+                android:text="点右下加号新建脚本：打开录制悬浮窗后可录制手势，也可点加号手动添加点击/滑动步骤；保存后可按次数、间隔回放，或点时钟图标定时执行（精确到秒）。录制时触摸会被记录、不会传到目标应用。" />
             <TextView android:id="@+id/empty_text" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="28dp" android:gravity="center" android:text="还没有脚本。点右下加号新建一个开始录制。"
+                android:layout_marginTop="28dp" android:gravity="center" android:text="还没有脚本。点右下加号新建一个，录制或手动添加步骤。"
                 android:textColor="@color/text_secondary" android:textSize="14sp" />
             <ListView android:id="@+id/scripts_list" android:layout_width="match_parent" android:layout_height="0dp"
                 android:layout_marginTop="12dp" android:layout_weight="1" android:divider="@android:color/transparent"
@@ -46,7 +46,7 @@
         <TextView android:id="@+id/tab_clicker" android:layout_width="0dp" android:layout_height="match_parent"
             android:layout_margin="6dp" android:layout_weight="1" 
             android:drawablePadding="2dp" android:drawableTint="@color/text_secondary" android:drawableTop="@drawable/ic_target"
-            android:gravity="center"  android:text="点击器" android:textColor="@color/text_secondary" android:textSize="12sp" />
+            android:gravity="center"  android:text="首页" android:textColor="@color/text_secondary" android:textSize="12sp" />
         <TextView android:id="@+id/tab_recorder" android:layout_width="0dp" android:layout_height="match_parent"
             android:layout_margin="6dp" android:layout_weight="1" android:background="@drawable/tab_selected_bg"
             android:drawablePadding="2dp" android:drawableTint="@color/primary_dark" android:drawableTop="@drawable/ic_recorder_tab"

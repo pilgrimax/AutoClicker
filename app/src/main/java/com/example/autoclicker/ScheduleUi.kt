@@ -1,0 +1,209 @@
+package com.example.autoclicker
+
+import android.app.AlertDialog
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.view.Gravity
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.NumberPicker
+import android.widget.TextView
+import android.widget.Toast
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+/**
+ * 录制器定时启动弹窗（1.7.0 起精确到秒）：
+ * 顶部实时显示当前时间（精确到秒，每 200ms 刷新对齐整秒），
+ * 下方时/分/秒三个滚轮选择触发时刻；今天该时刻已过自动顺延到明天。
+ * 主界面定时卡、脚本列表时钟图标、录制悬浮窗时钟图标共用。
+ * 复用 AlarmScheduler 精确闹钟机制，同一时刻只保留一个定时。
+ */
+object ScheduleUi {
+
+    fun formatDateTime(time: Long): String =
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+            .format(Date(time))
+
+    fun formatClock(time: Long): String =
+        SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(time))
+
+    /** 给时/分/秒滚轮设范围、循环滚动和两位补零显示。 */
+    fun setupPicker(picker: NumberPicker, maxValue: Int, value: Int) {
+        picker.minValue = 0
+        picker.maxValue = maxValue
+        picker.wrapSelectorWheel = true
+        picker.setFormatter { "%02d".format(it) }
+        picker.value = value.coerceIn(0, maxValue)
+    }
+
+    /**
+     * 弹出定时设置。asOverlay 时以悬浮窗类型显示（从录制悬浮窗打开）。
+     * 设置成功回调触发时间；已有定时指向本脚本时提供「取消定时」，
+     * 取消成功回调 null。缺精确闹钟权限时跳转系统授权页、不设置。
+     */
+    fun showScheduleDialog(
+        context: Context,
+        script: RecordScript,
+        asOverlay: Boolean,
+        onChanged: (Long?) -> Unit
+    ) {
+        if (script.actions.isEmpty()) {
+            toast(context, "脚本还没有动作，先录制或手动添加再设定时")
+            return
+        }
+        if (!RecorderController.isAccessibilityEnabled(context)) {
+            toast(context, "请先开启辅助功能权限")
+            RecorderController.openAccessibilitySettings(context)
+            return
+        }
+        if (!AlarmScheduler.canScheduleExact(context)) {
+            toast(context, "请允许本应用使用精确闹钟")
+            openExactAlarmSettings(context)
+            return
+        }
+
+        val scheduledAt = Prefs.getScheduledAt(context)
+        val hasOwnSchedule = scheduledAt > System.currentTimeMillis() &&
+            Prefs.getScheduledScriptId(context) == script.id
+        val initial = Calendar.getInstance().apply {
+            if (hasOwnSchedule) timeInMillis = scheduledAt
+        }
+
+        val padding = UiStyle.dp(context, 20)
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padding, UiStyle.dp(context, 8), padding, 0)
+        }
+        val clockText = TextView(context).apply {
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setTextColor(UiStyle.TEXT_PRIMARY)
+            typeface = android.graphics.Typeface.create(
+                "sans-serif-medium",
+                android.graphics.Typeface.NORMAL
+            )
+        }
+        container.addView(clockText)
+        if (hasOwnSchedule) {
+            container.addView(TextView(context).apply {
+                text = "已设置定时：${formatDateTime(scheduledAt)} 执行「${script.name}」"
+                textSize = 13f
+                gravity = Gravity.CENTER
+                setTextColor(UiStyle.TEXT_SECONDARY)
+            })
+        }
+
+        val pickerRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        fun pickerColumn(label: String, maxValue: Int, value: Int): NumberPicker {
+            val picker = NumberPicker(context)
+            setupPicker(picker, maxValue, value)
+            val column = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f
+                )
+                addView(picker)
+                addView(TextView(context).apply {
+                    text = label
+                    textSize = 13f
+                    gravity = Gravity.CENTER
+                    setTextColor(UiStyle.TEXT_SECONDARY)
+                })
+            }
+            pickerRow.addView(column)
+            return picker
+        }
+        val hourPicker = pickerColumn(
+            "时", 23, initial.get(Calendar.HOUR_OF_DAY)
+        )
+        val minutePicker = pickerColumn(
+            "分", 59, initial.get(Calendar.MINUTE)
+        )
+        val secondPicker = pickerColumn(
+            "秒", 59, initial.get(Calendar.SECOND)
+        )
+        container.addView(pickerRow)
+        container.addView(TextView(context).apply {
+            text = "到点自动执行该脚本；今天该时刻已过则顺延到明天。" +
+                "定时执行需要亮屏解锁。"
+            textSize = 13f
+            setTextColor(UiStyle.TEXT_SECONDARY)
+        })
+
+        val handler = Handler(Looper.getMainLooper())
+        val clockRunnable = object : Runnable {
+            override fun run() {
+                clockText.text = "当前时间 ${formatClock(System.currentTimeMillis())}"
+                handler.postDelayed(this, 200L)
+            }
+        }
+
+        val builder = AlertDialog.Builder(context)
+            .setTitle("定时执行「${script.name}」")
+            .setView(container)
+            .setPositiveButton("设置定时") { _, _ ->
+                val time = AlarmScheduler.scheduleNextFromPicker(
+                    context,
+                    hourPicker.value,
+                    minutePicker.value,
+                    secondPicker.value
+                )
+                if (AlarmScheduler.scheduleAt(context, time, script.id)) {
+                    toast(context, "已设置定时：${formatDateTime(time)}")
+                    onChanged(time)
+                } else {
+                    toast(context, "定时任务设置失败，请允许精确闹钟")
+                    openExactAlarmSettings(context)
+                }
+            }
+            .setNegativeButton("取消", null)
+        if (hasOwnSchedule) {
+            builder.setNeutralButton("取消定时") { _, _ ->
+                AlarmScheduler.cancel(context)
+                toast(context, "已取消定时任务")
+                onChanged(null)
+            }
+        }
+        val dialog = builder.create()
+        dialog.setOnDismissListener { handler.removeCallbacks(clockRunnable) }
+        if (asOverlay) {
+            dialog.window?.setType(
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            )
+        }
+        dialog.show()
+        handler.post(clockRunnable)
+    }
+
+    private fun openExactAlarmSettings(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        try {
+            context.startActivity(
+                Intent(
+                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                    Uri.parse("package:${context.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: Exception) {
+            toast(context, "请在系统设置中手动允许精确闹钟")
+        }
+    }
+
+    private fun toast(context: Context, message: String) {
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
+}
