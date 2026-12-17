@@ -4,6 +4,8 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.graphics.Path
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -15,6 +17,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -37,6 +40,19 @@ class AutoClickAccessibilityService : AccessibilityService() {
     @Volatile
     private var taskGeneration = 0
 
+    // ---- 录制脚本回放状态（手动停止后返回起始位置用，均在主线程访问）----
+    // 当前脚本的通用设置；点击器任务运行时为 null
+    private var activeScriptSettings: ScriptSettings? = null
+    // 本轮已执行完的滑动（按执行顺序），返回时按相反顺序反向重放；
+    // 每反向重放完一个就移除，避免重复返回
+    private val executedSwipes = mutableListOf<ScriptAction>()
+    // 正在派发中的滑动，手动停止打断它时也要算已执行、需要返回
+    private var inFlightSwipe: ScriptAction? = null
+    // 手动停止已请求、等待回放协程取消后转入返回阶段
+    private var stopReturnRequested = false
+    // 正在执行停止后的返回阶段，此时再点停止为强制停止
+    private var returningToStart = false
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
@@ -46,7 +62,8 @@ class AutoClickAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
 
     override fun onInterrupt() {
-        stopTask()
+        // 服务被系统打断时手势多半派发不了，直接停，不做返回
+        stopTask(returnToStart = false)
     }
 
     fun startTask(config: TaskConfig) {
@@ -55,7 +72,8 @@ class AutoClickAccessibilityService : AccessibilityService() {
             return
         }
 
-        stopTask(notify = false)
+        stopTask(notify = false, returnToStart = false)
+        clearScriptState()
         val generation = ++taskGeneration
         running = true
         sendStatus("任务开始，共 ${config.steps.size} 个步骤")
@@ -128,6 +146,8 @@ class AutoClickAccessibilityService : AccessibilityService() {
      * 回放录制脚本：按动作顺序以录制间隔重放点击/滑动轨迹，
      * 按通用设置的执行次数循环（0 = 无限），两轮之间停顿一个点击周期。
      * 与点击器任务共用 running/stopTask，同一时刻只跑一个。
+     * 手动停止时若开启了「执行后返回起始位置」，会先反向重放本轮
+     * 已执行的滑动回到起始位置再停（返回中再点停止为强制停止）。
      */
     fun startScript(script: RecordScript) {
         if (script.actions.isEmpty()) {
@@ -136,7 +156,9 @@ class AutoClickAccessibilityService : AccessibilityService() {
         }
 
         val settings = script.settings.clamped()
-        stopTask(notify = false)
+        stopTask(notify = false, returnToStart = false)
+        clearScriptState()
+        activeScriptSettings = settings
         val generation = ++taskGeneration
         running = true
         sendStatus("脚本「${script.name}」开始，共 ${script.actions.size} 个动作")
@@ -149,18 +171,29 @@ class AutoClickAccessibilityService : AccessibilityService() {
                 var loop = 0L
                 var consecutiveFailures = 0
 
-                while (isActive && running && loop < totalLoops) {
+                while (isActive && running && !stopReturnRequested && loop < totalLoops) {
                     for ((index, action) in script.actions.withIndex()) {
-                        if (!running || !isActive) break
+                        if (!running || !isActive || stopReturnRequested) break
+                        if (action.points.isEmpty()) continue
 
-                        // 录制间隔优先；手动添加的动作间隔即点击周期
+                        // 录制间隔优先；手动添加的动作间隔即点击周期。
+                        // 间隔封顶，避免录制时长时间停顿让回放看起来卡住；
+                        // 等待较久时先报状态，不再无声等待。
                         val waitMs = if (index == 0 && loop == 0L) {
                             0L
                         } else {
-                            action.delayBeforeMs
+                            action.delayBeforeMs.coerceIn(0L, MAX_ACTION_DELAY_MS)
                         }
-                        if (waitMs > 0) delay(waitMs)
-                        if (!running || !isActive) break
+                        if (waitMs > 0) {
+                            if (waitMs >= 2_000L) {
+                                sendStatus(
+                                    "等待 ${waitMs / 1000} 秒后执行动作 " +
+                                        "${index + 1}/${script.actions.size}"
+                                )
+                            }
+                            delay(waitMs)
+                        }
+                        if (!running || !isActive || stopReturnRequested) break
 
                         val loopText =
                             if (settings.loopCount <= 0) "${loop + 1}/∞"
@@ -172,7 +205,18 @@ class AutoClickAccessibilityService : AccessibilityService() {
                                 " (${first.x}, ${first.y})"
                         )
 
-                        val dispatched = dispatchActionSuspend(action, settings)
+                        // 单个动作异常只跳过该动作，不中断整轮后续步骤
+                        val dispatched = try {
+                            dispatchTrackedAction(action, settings)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            sendStatus(
+                                "动作 ${index + 1} 执行异常，已跳过：" +
+                                    (e.message ?: e.javaClass.simpleName)
+                            )
+                            false
+                        }
                         if (!dispatched) {
                             consecutiveFailures++
                             sendStatus(
@@ -187,43 +231,77 @@ class AutoClickAccessibilityService : AccessibilityService() {
                         } else {
                             consecutiveFailures = 0
                         }
+                        // 手势之间留一点间隔，等系统完全收尾，
+                        // 避免紧接着派发的下一个手势被取消
+                        if (index < script.actions.lastIndex) {
+                            delay(ACTION_GAP_MS)
+                        }
                     }
                     // 每轮结束反向重放滑动，回到录制起始位置，
                     // 否则下一轮/下次执行会从滑动后的页面位置继续
-                    if (settings.returnAfterLoop && running && isActive) {
-                        val swipes = script.actions.filter { it.isSwipe }
-                        if (swipes.isNotEmpty()) {
-                            sendStatus("脚本循环 ${loop + 1} · 返回起始位置")
-                            for (action in swipes.asReversed()) {
-                                if (!running || !isActive) break
-                                val reversed = action.copy(
-                                    points = action.points.asReversed(),
-                                    delayBeforeMs = 0L
-                                )
-                                dispatchActionSuspend(reversed, settings)
-                                if (settings.intervalMs > 0) {
-                                    delay(minOf(settings.intervalMs, 500L))
-                                }
-                            }
+                    if (settings.returnAfterLoop && running && isActive &&
+                        !stopReturnRequested && executedSwipes.isNotEmpty()
+                    ) {
+                        sendStatus("脚本循环 ${loop + 1} · 返回起始位置")
+                        performReturnToStart(settings) {
+                            running && isActive && !stopReturnRequested
                         }
                     }
                     loop++
                     // 两轮循环之间停顿一个点击周期（最后一轮后不再等）
-                    if (running && isActive && loop < totalLoops && settings.intervalMs > 0) {
+                    if (running && isActive && !stopReturnRequested &&
+                        loop < totalLoops && settings.intervalMs > 0
+                    ) {
                         delay(settings.intervalMs)
                     }
                 }
 
-                if (running) {
+                if (running && !stopReturnRequested) {
                     sendStatus("脚本「${script.name}」执行完成")
                 }
             } catch (e: CancellationException) {
-                // stopTask() 已通知，避免重复/过期消息
+                // 手动停止且需要返回：转入返回阶段（新协程，可再点停止强制停）
+                if (stopReturnRequested && generation == taskGeneration &&
+                    settings.returnAfterLoop && executedSwipes.isNotEmpty()
+                ) {
+                    returningToStart = true
+                    running = true
+                    sendStatus("已停止，返回起始位置…")
+                    taskJob = scope.launch {
+                        try {
+                            performReturnToStart(settings) { isActive }
+                            sendStatus("已返回起始位置，任务已停止")
+                        } catch (ce: CancellationException) {
+                            sendStatus("返回已取消，任务已停止")
+                        } catch (e: Exception) {
+                            sendStatus(
+                                "返回起始位置异常：${e.message ?: e.javaClass.simpleName}"
+                            )
+                        } finally {
+                            if (generation == taskGeneration) {
+                                running = false
+                                returningToStart = false
+                                stopReturnRequested = false
+                                clearScriptState()
+                                OverlayController.updateTaskStatus(null, running = false)
+                                RecorderController.updateTaskStatus(null, running = false)
+                            }
+                        }
+                    }
+                }
+                // 其余取消（新任务替换/强制停止）由 stopTask 通知，不重复报
             } catch (e: Exception) {
                 sendStatus("脚本异常：${e.message ?: e.javaClass.simpleName}")
             } finally {
-                if (generation == taskGeneration) {
+                // 返回阶段接管时不清理，等返回协程收尾
+                if (generation == taskGeneration && !returningToStart) {
+                    if (stopReturnRequested) {
+                        // 停止时已无待返回的滑动（刚返回完），直接报停止
+                        sendStatus("已返回起始位置，任务已停止")
+                    }
                     running = false
+                    stopReturnRequested = false
+                    clearScriptState()
                     OverlayController.updateTaskStatus(null, running = false)
                     RecorderController.updateTaskStatus(null, running = false)
                 }
@@ -231,9 +309,108 @@ class AutoClickAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun stopTask(notify: Boolean = true) {
+    /**
+     * 派发一个动作并记录已执行的滑动：派发成功、或派发途中被手动停止
+     * 打断（页面已被部分滑动）的滑动记入 executedSwipes，供返回时反向重放。
+     */
+    private suspend fun dispatchTrackedAction(
+        action: ScriptAction,
+        settings: ScriptSettings
+    ): Boolean {
+        if (action.isSwipe) inFlightSwipe = action
+        var dispatched = false
+        try {
+            dispatched = dispatchActionSuspend(action, settings)
+        } catch (e: CancellationException) {
+            if (action.isSwipe) executedSwipes.add(action)
+            throw e
+        } finally {
+            if (inFlightSwipe === action) inFlightSwipe = null
+        }
+        if (dispatched && action.isSwipe) {
+            executedSwipes.add(action)
+        }
+        return dispatched
+    }
+
+    /**
+     * 按相反顺序反向重放已执行的滑动，回到录制起始位置。
+     * 每反向重放完一个就从 executedSwipes 移除，中途被手动停止时
+     * 只剩未返回的滑动，停止后的返回阶段接着处理，不会重复返回。
+     * 点击动作无法撤销，返回只处理滑动。
+     */
+    private suspend fun performReturnToStart(
+        settings: ScriptSettings,
+        shouldContinue: () -> Boolean
+    ) {
+        while (executedSwipes.isNotEmpty() && shouldContinue()) {
+            val action = executedSwipes.last()
+            val reversed = action.copy(
+                points = action.points.asReversed(),
+                delayBeforeMs = 0L
+            )
+            try {
+                dispatchActionSuspend(reversed, settings)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // 单个返回滑动异常不挡住其余返回
+            }
+            executedSwipes.removeAt(executedSwipes.lastIndex)
+            if (executedSwipes.isNotEmpty() && shouldContinue() &&
+                settings.intervalMs > 0
+            ) {
+                delay(minOf(settings.intervalMs, 500L))
+            }
+        }
+    }
+
+    private fun clearScriptState() {
+        activeScriptSettings = null
+        executedSwipes.clear()
+        inFlightSwipe = null
+        stopReturnRequested = false
+        returningToStart = false
+    }
+
+    /**
+     * 停止当前任务。脚本回放中手动停止（returnToStart = true 且脚本开启
+     * 「执行后返回起始位置」、本轮已有滑动执行）时不直接停，而是取消回放
+     * 后转入返回阶段反向重放已执行的滑动；返回中再调用为强制停止。
+     * 新任务替换、服务销毁等内部停止传 returnToStart = false 直接停。
+     */
+    fun stopTask(notify: Boolean = true, returnToStart: Boolean = true) {
+        if (returningToStart) {
+            // 返回阶段再点停止：强制停止，不再继续返回
+            taskGeneration++
+            running = false
+            clearScriptState()
+            taskJob?.cancel()
+            taskJob = null
+            OverlayController.updateTaskStatus(null, running = false)
+            RecorderController.updateTaskStatus(null, running = false)
+            if (notify) {
+                sendStatus("任务已停止")
+            }
+            return
+        }
+        val settings = activeScriptSettings
+        if (returnToStart && running && taskJob?.isActive == true &&
+            settings?.returnAfterLoop == true &&
+            (executedSwipes.isNotEmpty() || inFlightSwipe != null)
+        ) {
+            // 保持 running = true，界面仍显示可停止；回放协程取消后
+            // 在 catch 里转入返回阶段
+            stopReturnRequested = true
+            taskJob?.cancel()
+            if (notify) {
+                sendStatus("正在停止，返回起始位置…")
+            }
+            return
+        }
         taskGeneration++
         running = false
+        clearScriptState()
         taskJob?.cancel()
         taskJob = null
         OverlayController.updateTaskStatus(null, running = false)
@@ -247,49 +424,19 @@ class AutoClickAccessibilityService : AccessibilityService() {
         x: Int,
         y: Int,
         durationMs: Long
-    ): Boolean = suspendCancellableCoroutine { continuation ->
+    ): Boolean {
         val path = Path().apply {
             moveTo(x.toFloat(), y.toFloat())
             lineTo(x.toFloat(), y.toFloat())
         }
-
-        val stroke = GestureDescription.StrokeDescription(
-            path,
-            0L,
-            durationMs.coerceAtLeast(1L)
-        )
-
-        val gesture = GestureDescription.Builder()
-            .addStroke(stroke)
-            .build()
-
-        val dispatched = dispatchGesture(
-            gesture,
-            object : GestureResultCallback() {
-                override fun onCompleted(gestureDescription: GestureDescription?) {
-                    if (continuation.isActive) {
-                        continuation.resume(true)
-                    }
-                }
-
-                override fun onCancelled(gestureDescription: GestureDescription?) {
-                    if (continuation.isActive) {
-                        continuation.resume(false)
-                    }
-                }
-            },
-            null
-        )
-
-        if (!dispatched && continuation.isActive) {
-            continuation.resume(false)
-        }
+        return dispatchPathSuspend(path, durationMs)
     }
 
     /**
      * 按轨迹派发一个录制动作。随机距离把整个轨迹整体偏移（形状不变）；
      * 点击时长取录制时长与通用触摸时长的较大者，
      * 滑动时长取录制时长（无效时用通用滑动持续时间兜底）。
+     * 时长封顶，避免录制时长时间按住让回放看起来卡在某一步。
      */
     private suspend fun dispatchActionSuspend(
         action: ScriptAction,
@@ -300,8 +447,14 @@ class AutoClickAccessibilityService : AccessibilityService() {
         val maxY = (metrics.heightPixels - 1).coerceAtLeast(0)
         val (dx, dy) = randomOffset(settings.randomRadiusPx)
 
-        // 轨迹点过多时抽稀，避免 Path 过长导致手势被系统拒绝
+        // 轨迹点过多时抽稀，避免 Path 过长导致手势被系统拒绝；
+        // 去掉连续重复点，避免零长度线段让系统取消手势
         val sampled = samplePoints(action.points, MAX_TRAJECTORY_POINTS)
+            .fold(mutableListOf<ScriptPoint>()) { acc, point ->
+                if (acc.lastOrNull() != point) acc.add(point)
+                acc
+            }
+        if (sampled.isEmpty()) return false
         val path = Path()
         sampled.forEachIndexed { i, point ->
             val x = (point.x + dx).coerceIn(0, maxX).toFloat()
@@ -317,46 +470,63 @@ class AutoClickAccessibilityService : AccessibilityService() {
         }
 
         val durationMs = if (action.isSwipe) {
-            if (action.durationMs > 0) action.durationMs else settings.swipeDurationMs
+            (if (action.durationMs > 0) action.durationMs
+            else settings.swipeDurationMs).coerceIn(50L, MAX_SWIPE_DURATION_MS)
         } else {
             maxOf(action.durationMs, settings.durationMs)
-        }.coerceIn(1L, 60_000L)
+                .coerceIn(1L, MAX_CLICK_DURATION_MS)
+        }
 
         return dispatchPathSuspend(path, durationMs)
     }
 
+    /**
+     * 派发手势并等待系统回调。回调显式投递到主线程 Handler（传 null 时
+     * 个别 ROM 上回调可能丢失），并加超时兜底：回调迟迟不来时按失败
+     * 返回、继续下一步，而不是永久挂起导致只执行第一个步骤。
+     */
     private suspend fun dispatchPathSuspend(
         path: Path,
         durationMs: Long
-    ): Boolean = suspendCancellableCoroutine { continuation ->
-        val stroke = GestureDescription.StrokeDescription(
-            path,
-            0L,
-            durationMs.coerceAtLeast(1L)
-        )
-        val gesture = GestureDescription.Builder()
-            .addStroke(stroke)
-            .build()
-        val dispatched = dispatchGesture(
-            gesture,
-            object : GestureResultCallback() {
-                override fun onCompleted(gestureDescription: GestureDescription?) {
-                    if (continuation.isActive) {
-                        continuation.resume(true)
-                    }
-                }
+    ): Boolean {
+        val safeDuration = durationMs.coerceAtLeast(1L)
+        val result = withTimeoutOrNull(safeDuration + GESTURE_CALLBACK_TIMEOUT_MS) {
+            suspendCancellableCoroutine { continuation ->
+                val stroke = GestureDescription.StrokeDescription(
+                    path,
+                    0L,
+                    safeDuration
+                )
+                val gesture = GestureDescription.Builder()
+                    .addStroke(stroke)
+                    .build()
+                val dispatched = dispatchGesture(
+                    gesture,
+                    object : GestureResultCallback() {
+                        override fun onCompleted(
+                            gestureDescription: GestureDescription?
+                        ) {
+                            if (continuation.isActive) {
+                                continuation.resume(true)
+                            }
+                        }
 
-                override fun onCancelled(gestureDescription: GestureDescription?) {
-                    if (continuation.isActive) {
-                        continuation.resume(false)
-                    }
+                        override fun onCancelled(
+                            gestureDescription: GestureDescription?
+                        ) {
+                            if (continuation.isActive) {
+                                continuation.resume(false)
+                            }
+                        }
+                    },
+                    Handler(Looper.getMainLooper())
+                )
+                if (!dispatched && continuation.isActive) {
+                    continuation.resume(false)
                 }
-            },
-            null
-        )
-        if (!dispatched && continuation.isActive) {
-            continuation.resume(false)
+            }
         }
+        return result ?: false
     }
 
     private fun samplePoints(
@@ -412,7 +582,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
-        stopTask(notify = false)
+        stopTask(notify = false, returnToStart = false)
         scope.cancel()
         if (instance === this) {
             instance = null
@@ -425,6 +595,15 @@ class AutoClickAccessibilityService : AccessibilityService() {
         const val EXTRA_STATUS = "status"
         private const val MAX_CONSECUTIVE_FAILURES = 5
         private const val MAX_TRAJECTORY_POINTS = 100
+        // 动作间隔封顶：录制时停顿再久，回放最多等这么久
+        private const val MAX_ACTION_DELAY_MS = 60_000L
+        // 相邻手势之间的收尾间隔，避免下一个手势被系统取消
+        private const val ACTION_GAP_MS = 50L
+        // 手势时长封顶，避免录制的长时间按住让回放卡在某一步
+        private const val MAX_SWIPE_DURATION_MS = 10_000L
+        private const val MAX_CLICK_DURATION_MS = 10_000L
+        // 手势回调超时余量：时长之外再等这么久没回调按失败继续
+        private const val GESTURE_CALLBACK_TIMEOUT_MS = 3_000L
 
         @Volatile
         var instance: AutoClickAccessibilityService? = null
