@@ -56,6 +56,8 @@ class AutoClickAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        // 进程重启/开机后服务重连时，按开关恢复当前时间浮窗
+        ClockOverlayController.sync(this)
         sendStatus("辅助功能服务已连接")
     }
 

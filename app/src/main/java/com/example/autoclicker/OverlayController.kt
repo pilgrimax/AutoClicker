@@ -331,6 +331,8 @@ object OverlayController {
             applyPlayState(running)
             setMarkersTouchable(!running)
         }
+        // 时钟浮窗运行时同样不可触摸，避免吃掉注入手势
+        ClockOverlayController.onTaskRunningChanged()
     }
 
     private fun syncPlayButton() {

@@ -55,6 +55,9 @@ object Prefs {
     private const val KEY_SCHEDULED_AT = "scheduled_at"
     private const val KEY_SCHEDULED_SCRIPT_ID = "scheduled_script_id"
     private const val KEY_SHOW_MARKERS = "show_markers"
+    private const val KEY_SHOW_CLOCK_OVERLAY = "show_clock_overlay"
+    private const val KEY_CLOCK_OVERLAY_X = "clock_overlay_x"
+    private const val KEY_CLOCK_OVERLAY_Y = "clock_overlay_y"
     private const val KEY_CROSS_APP = "cross_app_support"
     private const val KEY_PROFILES = "profiles"
 
@@ -192,6 +195,28 @@ object Prefs {
 
     fun getShowMarkers(context: Context): Boolean =
         prefs(context).getBoolean(KEY_SHOW_MARKERS, true)
+
+    /** 当前时间悬浮窗开关（1.7.2 新增，默认关）。 */
+    fun saveShowClockOverlay(context: Context, show: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SHOW_CLOCK_OVERLAY, show).apply()
+    }
+
+    fun getShowClockOverlay(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SHOW_CLOCK_OVERLAY, false)
+
+    /** 时钟浮窗上次拖动位置；-1 表示还没拖过，用默认位置。 */
+    fun saveClockOverlayPosition(context: Context, x: Int, y: Int) {
+        prefs(context).edit()
+            .putInt(KEY_CLOCK_OVERLAY_X, x)
+            .putInt(KEY_CLOCK_OVERLAY_Y, y)
+            .apply()
+    }
+
+    fun getClockOverlayX(context: Context): Int =
+        prefs(context).getInt(KEY_CLOCK_OVERLAY_X, -1)
+
+    fun getClockOverlayY(context: Context): Int =
+        prefs(context).getInt(KEY_CLOCK_OVERLAY_Y, -1)
 
     fun saveCrossApp(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_CROSS_APP, enabled).apply()

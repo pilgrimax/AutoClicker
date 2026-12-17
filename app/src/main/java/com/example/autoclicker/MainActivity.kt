@@ -36,15 +36,8 @@ class MainActivity : Activity() {
     // 定时卡可选的录制器脚本（与 script_spinner 顺序一致）
     private val scheduleScripts = mutableListOf<RecordScript>()
     private val log = StringBuilder()
-    // 当前时间实时刷新（精确到秒）
-    private val clockHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val clockRunnable = object : Runnable {
-        override fun run() {
-            binding.currentTimeText.text =
-                "当前时间 ${ScheduleUi.formatClock(System.currentTimeMillis())}"
-            clockHandler.postDelayed(this, 200L)
-        }
-    }
+    // 程序化同步时钟浮窗开关状态时抑制监听，避免误触发跳转/提示
+    private var suppressClockSwitch = false
     private var receiverRegistered = false
     // 应用内更新进行中（检查或下载）时防重复点击
     private var updateInProgress = false
@@ -80,6 +73,11 @@ class MainActivity : Activity() {
         refreshClickerUi()
         reloadScheduleScripts()
         updateScheduleStatus()
+        // 同步时钟浮窗开关与实际显示（授权回来自动出现，进程重启自动恢复）
+        suppressClockSwitch = true
+        binding.clockOverlaySwitch.isChecked = Prefs.getShowClockOverlay(this)
+        suppressClockSwitch = false
+        ClockOverlayController.sync(this)
     }
 
     /** 定时卡下拉：第一项连点器，其后全部录制器脚本，默认选已定时的那个。 */
@@ -168,6 +166,12 @@ class MainActivity : Activity() {
 
         binding.overlayPermissionButton.setOnClickListener {
             openOverlayPermissionSettings()
+        }
+
+        binding.clockOverlaySwitch.setOnCheckedChangeListener { _, checked ->
+            if (!suppressClockSwitch) {
+                onClockOverlayToggled(checked)
+            }
         }
 
         binding.scheduleButton.setOnClickListener { scheduleTask() }
@@ -925,6 +929,30 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * 当前时间浮窗开关：状态持久化；开启缺悬浮窗权限时跳授权页，
+     * 授权回来 onResume 的 sync() 会自动显示；关闭立即移除。
+     */
+    private fun onClockOverlayToggled(checked: Boolean) {
+        Prefs.saveShowClockOverlay(this, checked)
+        if (!checked) {
+            ClockOverlayController.hide()
+            appendStatus("当前时间浮窗已关闭")
+            return
+        }
+        if (!OverlayController.canDrawOverlays(this)) {
+            toast("请先授予悬浮窗权限，授权后时间浮窗自动显示")
+            openOverlayPermissionSettings()
+            return
+        }
+        if (ClockOverlayController.show(this)) {
+            appendStatus("当前时间浮窗已开启，可拖动位置")
+        } else {
+            toast("时间浮窗启动失败，请检查悬浮窗权限")
+            openOverlayPermissionSettings()
+        }
+    }
+
     private fun openOverlayPermissionSettings() {
         try {
             startActivity(
@@ -1044,17 +1072,10 @@ class MainActivity : Activity() {
         super.onResume()
         // 录制器页可能新建/改过脚本或定时，回来统一刷新
         reloadFromPrefs()
-        clockHandler.removeCallbacks(clockRunnable)
-        clockHandler.post(clockRunnable)
     }
 
-    override fun onPause() {
-        clockHandler.removeCallbacks(clockRunnable)
-        super.onPause()
-    }
 
     override fun onDestroy() {
-        clockHandler.removeCallbacks(clockRunnable)
         if (receiverRegistered) {
             unregisterReceiver(statusReceiver)
             receiverRegistered = false

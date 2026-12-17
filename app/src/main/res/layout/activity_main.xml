@@ -102,11 +102,17 @@
                 <TextView style="@style/TextAppearance.AutoClicker.Title" android:layout_width="wrap_content"
                     android:layout_height="wrap_content" android:text="定时开始（连点器 / 录制器脚本）" />
                 
-                <TextView android:id="@+id/current_time_text" android:layout_width="match_parent"
-                    android:layout_height="wrap_content" android:layout_marginTop="8dp"
-                    android:fontFamily="sans-serif-medium" android:gravity="center"
-                    android:text="当前时间 --:--:--" android:textColor="@color/text_primary"
-                    android:textSize="20sp" />
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp" android:gravity="center_vertical" android:orientation="horizontal">
+                    <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                        android:fontFamily="sans-serif-medium" android:text="显示当前时间浮窗"
+                        android:textColor="@color/text_primary" android:textSize="16sp" />
+                    <Switch android:id="@+id/clock_overlay_switch" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+                </LinearLayout>
+                <TextView style="@style/TextAppearance.AutoClicker.Secondary" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:layout_marginTop="4dp"
+                    android:layout_marginHorizontal="4dp"
+                    android:text="开启后屏幕上显示精确到秒的当前时间小窗，可拖动，方便对着秒设定时；任务运行时自动不可触摸，不挡点击。" />
                 <TextView style="@style/TextAppearance.AutoClicker.Secondary" android:layout_width="match_parent"
                     android:layout_height="wrap_content" android:layout_marginTop="10dp"
                     android:layout_marginHorizontal="4dp" android:text="选择要定时执行的任务" />
