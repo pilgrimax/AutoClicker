@@ -22,8 +22,9 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 录制器页：脚本列表（播放/编辑/定时/删除/导出），右下加号新建脚本并
- * 打开录制悬浮窗；点脚本行打开录制窗继续录制/手动添加/调整。
+ * 录制器页：脚本列表（播放/编辑步骤/改名设置/定时/删除/导出），
+ * 右下加号新建脚本并打开录制悬浮窗；点脚本行或铅笔图标打开录制窗
+ * 编辑步骤，齿轮图标单独改名/通用设置。
  * 录制器支持手动添加点击/滑动步骤，底部页签切回连点器。
  */
 class RecorderActivity : Activity() {
@@ -63,11 +64,14 @@ class RecorderActivity : Activity() {
 
         binding.newScriptButton.setOnClickListener { createScript() }
         binding.menuButton.setOnClickListener {
-            toast("点脚本行打开录制窗（可录制或手动添加点击/滑动）；铅笔图标改名/通用设置；时钟图标定时执行（精确到秒）；导出图标导出 JSON")
+            toast("点脚本行或铅笔图标打开录制窗编辑步骤（录制/手动添加/改坐标，自动保存）；齿轮图标改名/通用设置；时钟图标定时执行（精确到秒）；导出图标导出 JSON")
         }
         binding.tabClicker.setOnClickListener { finish() }
         binding.tabRecorder.setOnClickListener { /* 已在录制器页 */ }
 
+        // 录制窗保存后立即刷新列表（悬浮层不触发 onResume，
+        // 不刷新会显示旧动作数、看起来像没保存）
+        RecorderController.onScriptSaved = { reloadScripts() }
         registerStatusReceiver()
         reloadScripts()
     }
@@ -79,6 +83,7 @@ class RecorderActivity : Activity() {
     }
 
     override fun onDestroy() {
+        RecorderController.onScriptSaved = null
         if (receiverRegistered) {
             unregisterReceiver(statusReceiver)
             receiverRegistered = false
@@ -121,8 +126,10 @@ class RecorderActivity : Activity() {
 
     private fun openRecorderWindow(script: RecordScript) {
         if (!RecorderController.ensurePermissions(this)) return
-        if (RecorderController.showPanel(this, script)) {
-            toast("录制窗已打开：切到目标应用，点录制按钮开始录制")
+        // 永远载入存储中的最新版本，避免列表旧数据覆盖已保存动作
+        val fresh = ScriptStore.findScript(this, script.id) ?: script
+        if (RecorderController.showPanel(this, fresh)) {
+            toast("录制窗已打开：可录制、手动添加或编辑步骤，改动自动保存")
         }
         // 打开失败的原因（回放中/权限）已由 showPanel 提示或跳转授权
     }
@@ -134,7 +141,8 @@ class RecorderActivity : Activity() {
             return
         }
         if (!RecorderController.ensurePermissions(this)) return
-        if (script.actions.isEmpty()) {
+        val fresh = ScriptStore.findScript(this, script.id) ?: script
+        if (fresh.actions.isEmpty()) {
             toast("脚本还没有动作，点脚本行打开录制窗先录制或手动添加")
             return
         }
@@ -146,19 +154,20 @@ class RecorderActivity : Activity() {
         // 顺带打开录制窗：回放开始它会自动关闭只留停止按钮，
         // 结束后恢复，方便在目标应用里停止和继续调整
         if (!RecorderController.isPanelShowing) {
-            RecorderController.showPanel(this, script)
+            RecorderController.showPanel(this, fresh)
         }
-        service.startScript(script)
+        service.startScript(fresh)
     }
 
-    private fun editScript(script: RecordScript) {
+    /** 改名/通用设置（与编辑步骤分开，齿轮图标）。 */
+    private fun renameOrSettings(script: RecordScript) {
         val input = EditText(this).apply {
             hint = "脚本名称"
             setText(script.name)
             setSelection(text.length)
         }
         AlertDialog.Builder(this)
-            .setTitle("编辑脚本")
+            .setTitle("改名 / 通用设置")
             .setView(input)
             .setPositiveButton("保存名称") { _, _ ->
                 val name = input.text.toString().trim().ifBlank { script.name }
@@ -275,7 +284,10 @@ class RecorderActivity : Activity() {
                     if (running) UiStyle.DANGER else UiStyle.PRIMARY_DARK
                 )
                 itemBinding.playScriptButton.setOnClickListener { togglePlay(script) }
-                itemBinding.editScriptButton.setOnClickListener { editScript(script) }
+                itemBinding.editScriptButton.setOnClickListener { openRecorderWindow(script) }
+                itemBinding.renameSettingsButton.setOnClickListener {
+                    renameOrSettings(script)
+                }
                 itemBinding.scheduleScriptButton.setOnClickListener {
                     scheduleScript(script)
                 }

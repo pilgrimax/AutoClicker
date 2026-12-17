@@ -192,7 +192,7 @@ object Prefs {
     fun getScheduledAt(context: Context): Long =
         prefs(context).getLong(KEY_SCHEDULED_AT, 0L)
 
-    /** 显示连点器点位准星（主界面开关与工具条眼睛按钮共用，默认显示）。 */
+    /** 显示连点器点位准星（只由工具条眼睛按钮切换，默认显示）。 */
     fun saveShowClickerMarkers(context: Context, show: Boolean) {
         prefs(context).edit().putBoolean(KEY_SHOW_MARKERS, show).apply()
     }
@@ -200,7 +200,7 @@ object Prefs {
     fun getShowClickerMarkers(context: Context): Boolean =
         prefs(context).getBoolean(KEY_SHOW_MARKERS, true)
 
-    /** 显示录制器点位/手势标记（主界面开关与录制窗眼睛按钮共用，默认显示）。 */
+    /** 显示录制器点位/手势标记（只由录制窗眼睛按钮切换，默认显示）。 */
     fun saveShowRecorderMarkers(context: Context, show: Boolean) {
         prefs(context).edit().putBoolean(KEY_SHOW_RECORDER_MARKERS, show).apply()
     }

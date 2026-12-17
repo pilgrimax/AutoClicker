@@ -41,8 +41,8 @@ import kotlin.math.roundToInt
  * 3. 动作标记：每个动作一个编号圆点（滑动动作标在轨迹起点），可拖动
  *    整体平移该动作；回放执行时录制窗/捕获层/标记全部移除，
  *    只留底部中央「停止」按钮，避免悬浮层吃掉注入手势。
- * 改动先保存在内存（标题带 *），点保存才写入存储；关闭时若有未保存
- * 改动会弹窗确认。均用 TYPE_APPLICATION_OVERLAY，需要悬浮窗权限。
+ * 改动即自动保存并通知脚本列表刷新，保存按钮可手动再存一次；
+ * 关闭时若仍有未保存改动会弹窗确认。均用 TYPE_APPLICATION_OVERLAY，需要悬浮窗权限。
  */
 object RecorderController {
 
@@ -70,7 +70,7 @@ object RecorderController {
     private var script: RecordScript? = null
     private var dirty = false
     private var recording = false
-    /** 标记是否显示以 Prefs 为准（主界面开关与录制窗眼睛按钮共用）。 */
+    /** 标记是否显示以 Prefs 为准（只由录制窗眼睛按钮切换）。 */
     private fun markersVisible(): Boolean =
         appContext?.let { Prefs.getShowRecorderMarkers(it) } ?: true
 
@@ -80,6 +80,13 @@ object RecorderController {
     private var playbackActive = false
     private var panelHiddenForPlayback = false
     private var stopButtonView: Button? = null
+
+    /**
+     * 脚本落盘后回调（录制器列表页注册）：录制窗是悬浮层，
+     * 列表页不会暂停/恢复、onResume 不触发，不通知的话列表一直
+     * 显示旧数据，看起来像没保存，再从旧列表打开还会覆盖新动作。
+     */
+    var onScriptSaved: ((RecordScript) -> Unit)? = null
 
     val isPanelShowing: Boolean
         get() = panelView != null
@@ -211,7 +218,10 @@ object RecorderController {
         if (panelView != null) {
             // 切换脚本前把未保存改动落盘，避免丢失
             if (dirty) {
-                script?.let { ScriptStore.upsertScript(context, it) }
+                script?.let {
+                    ScriptStore.upsertScript(context, it)
+                    onScriptSaved?.invoke(it)
+                }
             }
             hidePanel(stopPlayback = false)
         }
@@ -412,15 +422,31 @@ object RecorderController {
         val current = script ?: return
         ScriptStore.upsertScript(context, current)
         dirty = false
+        onScriptSaved?.invoke(current)
         refreshPanel(null)
         if (showToast) {
             toast(context, "已保存「${current.name}」，共 ${current.actions.size} 个动作")
         }
     }
 
+    /**
+     * 改动即自动保存：手动添加/录制/编辑/删除/拖动/改设置后立即
+     * 落盘并通知列表页刷新，不再依赖用户记得点保存按钮
+     * （此前保存后列表不刷新、看起来像没保存）。保存按钮保留，
+     * 点了会再确认保存一次。落盘失败时保留 dirty，关闭时弹窗确认。
+     */
     private fun markDirty(status: String?) {
-        dirty = true
-        refreshPanel(status)
+        val context = appContext
+        val current = script
+        if (context != null && current != null) {
+            ScriptStore.upsertScript(context, current)
+            dirty = false
+            onScriptSaved?.invoke(current)
+            refreshPanel(status?.let { "$it（已自动保存）" })
+        } else {
+            dirty = true
+            refreshPanel(status)
+        }
     }
 
     private fun refreshPanel(status: String?) {
@@ -577,7 +603,7 @@ object RecorderController {
         recording = false
         if (save) {
             val count = script?.actions?.size ?: 0
-            refreshPanel("录制结束，共 $count 个动作，点保存按钮保存")
+            refreshPanel("录制结束，共 $count 个动作，已自动保存")
         }
         refreshMarkers()
     }
@@ -793,7 +819,7 @@ object RecorderController {
         val prefix = if (recording) "录制中：" else ""
         markDirty(
             "${prefix}已删除动作 ${index + 1}，剩余 ${actions.size} 个" +
-                if (recording) "，点停止按钮结束" else "，点保存按钮保存"
+                if (recording) "，点停止按钮结束" else "，已自动保存"
         )
         // 录制中刷新捕获层上的编号/轨迹；停止后刷新编号标记
         captureView?.invalidate()
@@ -1028,7 +1054,7 @@ object RecorderController {
                 val actions = current.actions.toMutableList()
                 actions[index] = updated
                 script = current.copy(actions = actions)
-                markDirty("动作 ${index + 1} 已更新，点保存按钮保存")
+                markDirty("动作 ${index + 1} 已更新")
                 refreshMarkers()
             }
             .create()
@@ -1086,20 +1112,12 @@ object RecorderController {
         captureView?.invalidate()
     }
 
-    /** 主界面开关拨动后调用：同步眼睛按钮、编号标记与录制轨迹绘制。 */
-    fun syncMarkersVisibility() {
-        if (panelView == null && captureView == null) return
-        refreshPanel(null)
-        refreshMarkers()
-        captureView?.invalidate()
-    }
-
     private fun openSettings() {
         val context = appContext ?: return
         val current = script ?: return
         showSettingsDialog(context, current, asOverlay = true) { updated ->
             script = updated
-            markDirty("通用设置已更新，点保存按钮保存脚本")
+            markDirty("通用设置已更新")
         }
     }
 
@@ -1285,7 +1303,7 @@ object RecorderController {
             }
         )
         script = current.copy(actions = actions)
-        markDirty("动作 ${index + 1} 已移动，点保存按钮保存")
+        markDirty("动作 ${index + 1} 已移动")
     }
 
     /** 录制窗拖动（标题栏/移动图标）。 */

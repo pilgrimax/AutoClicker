@@ -114,7 +114,9 @@ object ScriptStore {
     fun saveScripts(context: Context, scripts: List<RecordScript>) {
         val array = JSONArray()
         scripts.forEach { array.put(scriptToJson(it)) }
-        prefs(context).edit().putString(KEY_SCRIPTS, array.toString()).apply()
+        // commit 同步落盘：apply 异步写在进程被杀/重启时可能丢失，
+        // 表现为脚本保存了却不见。脚本数据量小，同步写无感。
+        prefs(context).edit().putString(KEY_SCRIPTS, array.toString()).commit()
     }
 
     fun findScript(context: Context, id: Long): RecordScript? =
