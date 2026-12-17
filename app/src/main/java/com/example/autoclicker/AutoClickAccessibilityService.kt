@@ -161,6 +161,9 @@ class AutoClickAccessibilityService : AccessibilityService() {
         activeScriptSettings = settings
         val generation = ++taskGeneration
         running = true
+        // 回放前先移除录制窗/捕获层/标记，只留停止按钮：
+        // 可触摸悬浮层会接收注入手势，目标应用收不到
+        RecorderController.enterPlaybackMode(this)
         sendStatus("脚本「${script.name}」开始，共 ${script.actions.size} 个动作")
 
         taskJob = scope.launch {

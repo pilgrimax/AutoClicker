@@ -20,8 +20,10 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Button
 import android.widget.Toast
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /**
  * 录制器悬浮层（1.3 起，交互结构参考常见录制器）：
@@ -32,7 +34,8 @@ import kotlin.math.hypot
  *    录制器的通病；停止录制后回放时用 dispatchGesture 按轨迹重放。
  *    录制悬浮窗始终在录制层之上，可随时点圆点停止。
  * 3. 动作标记：每个动作一个编号圆点（滑动动作标在轨迹起点），可拖动
- *    整体平移该动作；回放期间标记不可触摸，不挡手势。
+ *    整体平移该动作；回放执行时录制窗/捕获层/标记全部移除，
+ *    只留底部中央「停止」按钮，避免悬浮层吃掉注入手势。
  * 改动先保存在内存（标题带 *），点保存才写入存储；关闭时若有未保存
  * 改动会弹窗确认。均用 TYPE_APPLICATION_OVERLAY，需要悬浮窗权限。
  */
@@ -63,6 +66,13 @@ object RecorderController {
     private var dirty = false
     private var recording = false
     private var markersVisible = true
+
+    // 回放执行模式：录制窗/捕获层/标记全部移除，只留底部停止按钮。
+    // 可触摸的悬浮层会成为 dispatchGesture 注入手势的接收窗口，
+    // 手势被自己的窗口吃掉、目标应用毫无反应（状态却显示在轮）。
+    private var playbackActive = false
+    private var panelHiddenForPlayback = false
+    private var stopButtonView: Button? = null
 
     val isPanelShowing: Boolean
         get() = panelView != null
@@ -117,6 +127,7 @@ object RecorderController {
         if (!canDrawOverlays(context)) return false
         // 与点击器工具条互斥，避免两套标记/窗口互相干扰
         OverlayController.hideToolbar()
+        if (playbackActive) exitPlaybackMode()
         if (panelView != null) {
             // 切换脚本前把未保存改动落盘，避免丢失
             if (dirty) {
@@ -286,6 +297,9 @@ object RecorderController {
         playButton = null
         hideButton = null
         clearMarkers()
+        removeStopButton()
+        playbackActive = false
+        panelHiddenForPlayback = false
         script = null
         dirty = false
     }
@@ -364,8 +378,14 @@ object RecorderController {
         current.actions.forEachIndexed { index, action ->
             val first = action.points.first()
             val kind = if (action.isSwipe) "滑动" else "点击"
+            val last = action.points.last()
+            val coordText = if (action.isSwipe) {
+                "(${first.x},${first.y})→(${last.x},${last.y})"
+            } else {
+                "(${first.x},${first.y})"
+            }
             val label = TextView(context).apply {
-                text = "${index + 1}. $kind (${first.x}, ${first.y}) ${action.durationMs}MS"
+                text = "${index + 1}. $kind $coordText ${action.durationMs}MS"
                 textSize = 12f
                 setTextColor(UiStyle.TEXT_SECONDARY)
                 isSingleLine = true
@@ -375,6 +395,15 @@ object RecorderController {
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     1f
                 )
+            }
+            val edit = UiStyle.iconButton(
+                context,
+                R.drawable.ic_edit,
+                "编辑动作 ${index + 1}",
+                sizeDp = 36,
+                iconPaddingDp = 10
+            ).apply {
+                setOnClickListener { editActionAt(index) }
             }
             val delete = UiStyle.iconButton(
                 context,
@@ -390,6 +419,7 @@ object RecorderController {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 addView(label)
+                addView(edit)
                 addView(delete)
             })
         }
@@ -585,6 +615,271 @@ object RecorderController {
         refreshMarkers()
     }
 
+
+    // ---------- 回放执行模式（只留停止按钮） ----------
+
+    /**
+     * 回放开始前由辅助功能服务同步调用（主线程）：移除全屏捕获层、
+     * 编号标记和录制悬浮窗，只在底部中央留一个「停止」按钮。
+     * 原因：dispatchGesture 注入的手势按落点找最上层可触摸窗口，
+     * 录制窗/标记不移除时手势会被自己的悬浮层接收，目标应用
+     * 收不到，表现为状态在轮、屏幕毫无滑动。停止按钮只占底部
+     * 一小块，且回放动作一般不在该区域。
+     */
+    fun enterPlaybackMode(context: Context) {
+        val wm = ensureWindowManager(context)
+        val app = appContext ?: context.applicationContext
+        OverlayController.hideToolbar()
+        // 安全兜底：正常流程录制中不能播放，但捕获层若残留必须先移除
+        captureView?.let { view ->
+            try { wm.removeView(view) } catch (_: Exception) {}
+        }
+        captureView = null
+        captureParams = null
+        recording = false
+        clearMarkers()
+        val panel = panelView
+        if (panel != null && !panelHiddenForPlayback) {
+            try {
+                wm.removeView(panel)
+                panelHiddenForPlayback = true
+            } catch (_: Exception) {
+                panelHiddenForPlayback = false
+            }
+        }
+        playbackActive = true
+        if (stopButtonView == null && canDrawOverlays(app)) {
+            val button = Button(app).apply {
+                text = "停止"
+                textSize = 16f
+                setTextColor(UiStyle.WHITE)
+                setBackgroundResource(R.drawable.btn_red)
+                contentDescription = "停止脚本回放"
+                setOnClickListener {
+                    AutoClickAccessibilityService.instance?.stopTask()
+                }
+            }
+            val params = overlayParams(dp(app, 120), dp(app, 52)).apply {
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                y = dp(app, 48)
+            }
+            try {
+                wm.addView(button, params)
+                stopButtonView = button
+            } catch (_: Exception) {
+                // 无悬浮窗权限时靠应用内/通知停止，不挡回放
+            }
+        }
+    }
+
+    /** 回放结束（完成/停止/异常）后恢复录制窗与标记。 */
+    fun exitPlaybackMode() {
+        if (!playbackActive && stopButtonView == null) return
+        playbackActive = false
+        removeStopButton()
+        val wm = windowManager
+        val panel = panelView
+        val params = panelParams
+        if (panelHiddenForPlayback && wm != null && panel != null && params != null) {
+            try {
+                wm.addView(panel, params)
+            } catch (_: Exception) {
+                // 面板恢复失败时清掉引用，避免状态不一致
+                panelView = null
+                panelParams = null
+            }
+        }
+        panelHiddenForPlayback = false
+        if (panelView != null) {
+            refreshPanel(null)
+            refreshMarkers()
+        }
+    }
+
+    private fun removeStopButton() {
+        stopButtonView?.let { view ->
+            try { windowManager?.removeView(view) } catch (_: Exception) {}
+        }
+        stopButtonView = null
+    }
+
+    // ---------- 单个动作编辑 ----------
+
+    /**
+     * 编辑单个动作：间隔（与上一动作之间等待）、时长、坐标。
+     * 点击改坐标；滑动改起止坐标，整条轨迹按起止点做相似变换
+     * （平移+缩放+旋转）跟随，形状保持。录制中/回放中不可编辑。
+     */
+    private fun editActionAt(index: Int) {
+        val context = appContext ?: return
+        val current = script ?: return
+        if (index !in current.actions.indices) return
+        if (recording) {
+            toast(context, "录制中，先停止录制再编辑动作")
+            return
+        }
+        if (AutoClickAccessibilityService.instance?.isRunning == true) {
+            toast(context, "回放中，先停止再编辑动作")
+            return
+        }
+        val action = current.actions[index]
+        val first = action.points.first()
+        val last = action.points.last()
+        val padding = dp(context, 20)
+
+        fun numberField(
+            parent: LinearLayout, label: String, value: Long, unit: String
+        ): EditText {
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(context, 4), 0, dp(context, 4))
+            }
+            row.addView(TextView(context).apply {
+                text = label
+                textSize = 15f
+                setTextColor(UiStyle.TEXT_PRIMARY)
+                layoutParams = LinearLayout.LayoutParams(
+                    dp(context, 96), LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            })
+            val input = EditText(context).apply {
+                setBackgroundResource(R.drawable.input_bg)
+                setPadding(dp(context, 12), dp(context, 8), dp(context, 12), dp(context, 8))
+                setTextColor(UiStyle.TEXT_PRIMARY)
+                setText(value.toString())
+                inputType = InputType.TYPE_CLASS_NUMBER or
+                    InputType.TYPE_NUMBER_FLAG_SIGNED
+                textSize = 16f
+                layoutParams = LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                )
+            }
+            row.addView(input)
+            row.addView(TextView(context).apply {
+                text = unit
+                textSize = 13f
+                setTextColor(UiStyle.TEXT_SECONDARY)
+            })
+            parent.addView(row)
+            return input
+        }
+
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padding, dp(context, 8), padding, 0)
+        }
+        val delayInput = numberField(
+            container, "间隔", action.delayBeforeMs, "MS"
+        )
+        if (index == 0) {
+            container.addView(TextView(context).apply {
+                text = "第一个动作的间隔固定为 0，回放立即开始"
+                textSize = 12f
+                setTextColor(UiStyle.TEXT_SECONDARY)
+            })
+        }
+        val durationInput = numberField(
+            container, "时长", action.durationMs, "MS"
+        )
+        val startXInput = numberField(
+            container, if (action.isSwipe) "起点 X" else "坐标 X",
+            first.x.toLong(), "PX"
+        )
+        val startYInput = numberField(
+            container, if (action.isSwipe) "起点 Y" else "坐标 Y",
+            first.y.toLong(), "PX"
+        )
+        val endXInput = if (action.isSwipe) {
+            numberField(container, "终点 X", last.x.toLong(), "PX")
+        } else null
+        val endYInput = if (action.isSwipe) {
+            numberField(container, "终点 Y", last.y.toLong(), "PX")
+        } else null
+
+        val scroll = ScrollView(context).apply { addView(container) }
+        val dialog = AlertDialog.Builder(context)
+            .setTitle("编辑动作 ${index + 1}（${if (action.isSwipe) "滑动" else "点击"}）")
+            .setView(scroll)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("保存") { _, _ ->
+                val metrics = context.resources.displayMetrics
+                val maxX = (metrics.widthPixels - 1).coerceAtLeast(0)
+                val maxY = (metrics.heightPixels - 1).coerceAtLeast(0)
+                fun parse(input: EditText?, fallback: Long): Long =
+                    input?.text?.toString()?.toLongOrNull() ?: fallback
+                val newStart = ScriptPoint(
+                    parse(startXInput, first.x.toLong()).toInt().coerceIn(0, maxX),
+                    parse(startYInput, first.y.toLong()).toInt().coerceIn(0, maxY)
+                )
+                val newPoints = if (action.isSwipe) {
+                    val newEnd = ScriptPoint(
+                        parse(endXInput, last.x.toLong()).toInt().coerceIn(0, maxX),
+                        parse(endYInput, last.y.toLong()).toInt().coerceIn(0, maxY)
+                    )
+                    transformTrajectory(action.points, newStart, newEnd, maxX, maxY)
+                } else {
+                    listOf(newStart)
+                }
+                val updated = action.copy(
+                    points = newPoints,
+                    durationMs = parse(durationInput, action.durationMs)
+                        .coerceIn(1L, 60_000L),
+                    delayBeforeMs = if (index == 0) 0L else
+                        parse(delayInput, action.delayBeforeMs)
+                            .coerceIn(0L, 3_600_000L)
+                )
+                val actions = current.actions.toMutableList()
+                actions[index] = updated
+                script = current.copy(actions = actions)
+                markDirty("动作 ${index + 1} 已更新，点保存按钮保存")
+                refreshMarkers()
+            }
+            .create()
+        dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        dialog.show()
+    }
+
+    /**
+     * 把滑动轨迹从旧起止点映射到新起止点（相似变换：平移+等比
+     * 缩放+旋转），轨迹形状保持；旧起止重合时只平移。
+     */
+    private fun transformTrajectory(
+        points: List<ScriptPoint>,
+        newStart: ScriptPoint,
+        newEnd: ScriptPoint,
+        maxX: Int,
+        maxY: Int
+    ): List<ScriptPoint> {
+        val oldStart = points.first()
+        val oldEnd = points.last()
+        val oldDx = (oldEnd.x - oldStart.x).toDouble()
+        val oldDy = (oldEnd.y - oldStart.y).toDouble()
+        val newDx = (newEnd.x - newStart.x).toDouble()
+        val newDy = (newEnd.y - newStart.y).toDouble()
+        val denom = oldDx * oldDx + oldDy * oldDy
+        return points.map { point ->
+            val relX = (point.x - oldStart.x).toDouble()
+            val relY = (point.y - oldStart.y).toDouble()
+            val mappedX: Double
+            val mappedY: Double
+            if (denom < 1.0) {
+                mappedX = newStart.x + relX
+                mappedY = newStart.y + relY
+            } else {
+                // 复数除法求相似变换系数，再乘相对坐标
+                val a = (newDx * oldDx + newDy * oldDy) / denom
+                val b = (newDy * oldDx - newDx * oldDy) / denom
+                mappedX = newStart.x + a * relX - b * relY
+                mappedY = newStart.y + b * relX + a * relY
+            }
+            ScriptPoint(
+                mappedX.roundToInt().coerceIn(0, maxX),
+                mappedY.roundToInt().coerceIn(0, maxY)
+            )
+        }
+    }
+
     private fun toggleMarkers() {
         markersVisible = !markersVisible
         refreshPanel(if (markersVisible) "已显示动作标记" else "已隐藏动作标记")
@@ -603,9 +898,10 @@ object RecorderController {
     /** 任务状态变化时由辅助功能服务调用，同步播放图标和标记可触摸状态。 */
     fun updateTaskStatus(message: String?, running: Boolean) {
         mainHandler.post {
+            if (!running) exitPlaybackMode()
             if (panelView == null) return@post
             applyPlayState(running)
-            setMarkersTouchable(!running)
+            if (!playbackActive) setMarkersTouchable(!running)
             if (message != null && !recording) {
                 statusText?.text = message
             }
@@ -628,7 +924,7 @@ object RecorderController {
         clearMarkers()
         val current = script ?: return
         val context = appContext ?: return
-        if (panelView == null || recording || !markersVisible) return
+        if (panelView == null || recording || playbackActive || !markersVisible) return
         if (!canDrawOverlays(context)) return
 
         val size = dp(context, 40)
