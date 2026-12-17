@@ -1,14 +1,10 @@
 name: Build Android APK
 
-# 手动触发 + 推送到 main/master 时自动打包
 on:
   workflow_dispatch:
   push:
     branches: [main, master]
 
-# 假设仓库根目录就是工程根目录（gradlew 在仓库根目录）。
-# 如果工程放在子目录（例如 AutoClicker/），把下面 WORKING_DIRECTORY
-# 改成子目录名即可，其余不用动。
 env:
   WORKING_DIRECTORY: .
 
@@ -25,6 +21,19 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
+
+      - name: Decode fixed keystore from Secret
+        working-directory: ${{ env.WORKING_DIRECTORY }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Secret KEYSTORE_BASE64 is empty; cannot sign with fixed keystore"
+            exit 1
+          fi
+          mkdir -p keystore
+          echo "$KEYSTORE_BASE64" | base64 -d > keystore/autoclicker.p12
+          ls -l keystore/autoclicker.p12
 
       - name: Grant execute permission for gradlew
         working-directory: ${{ env.WORKING_DIRECTORY }}
