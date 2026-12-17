@@ -54,7 +54,10 @@ object Prefs {
     private const val KEY_STEPS = "steps"
     private const val KEY_SCHEDULED_AT = "scheduled_at"
     private const val KEY_SCHEDULED_SCRIPT_ID = "scheduled_script_id"
+    // 连点器点位准星显示开关（沿用旧键名，升级不丢已有设置）
     private const val KEY_SHOW_MARKERS = "show_markers"
+    // 录制器点位/手势标记显示开关（1.7.3 新增，默认显示）
+    private const val KEY_SHOW_RECORDER_MARKERS = "show_recorder_markers"
     private const val KEY_SHOW_CLOCK_OVERLAY = "show_clock_overlay"
     private const val KEY_CLOCK_OVERLAY_X = "clock_overlay_x"
     private const val KEY_CLOCK_OVERLAY_Y = "clock_overlay_y"
@@ -189,12 +192,21 @@ object Prefs {
     fun getScheduledAt(context: Context): Long =
         prefs(context).getLong(KEY_SCHEDULED_AT, 0L)
 
-    fun saveShowMarkers(context: Context, show: Boolean) {
+    /** 显示连点器点位准星（主界面开关与工具条眼睛按钮共用，默认显示）。 */
+    fun saveShowClickerMarkers(context: Context, show: Boolean) {
         prefs(context).edit().putBoolean(KEY_SHOW_MARKERS, show).apply()
     }
 
-    fun getShowMarkers(context: Context): Boolean =
+    fun getShowClickerMarkers(context: Context): Boolean =
         prefs(context).getBoolean(KEY_SHOW_MARKERS, true)
+
+    /** 显示录制器点位/手势标记（主界面开关与录制窗眼睛按钮共用，默认显示）。 */
+    fun saveShowRecorderMarkers(context: Context, show: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SHOW_RECORDER_MARKERS, show).apply()
+    }
+
+    fun getShowRecorderMarkers(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SHOW_RECORDER_MARKERS, true)
 
     /** 当前时间悬浮窗开关（1.7.2 新增，默认关）。 */
     fun saveShowClockOverlay(context: Context, show: Boolean) {

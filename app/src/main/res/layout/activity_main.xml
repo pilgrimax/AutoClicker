@@ -42,6 +42,24 @@
                     android:textColor="@color/text_primary" android:textSize="16sp" />
                 <Switch android:id="@+id/cross_app_switch" android:layout_width="wrap_content" android:layout_height="wrap_content" />
             </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="10dp" android:gravity="center_vertical" android:orientation="horizontal">
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                    android:fontFamily="sans-serif-medium" android:text="显示连点器点位"
+                    android:textColor="@color/text_primary" android:textSize="16sp" />
+                <Switch android:id="@+id/clicker_markers_switch" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="10dp" android:gravity="center_vertical" android:orientation="horizontal">
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                    android:fontFamily="sans-serif-medium" android:text="显示录制器点位"
+                    android:textColor="@color/text_primary" android:textSize="16sp" />
+                <Switch android:id="@+id/recorder_markers_switch" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+            </LinearLayout>
+            <TextView style="@style/TextAppearance.AutoClicker.Secondary" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:layout_marginTop="4dp"
+                android:layout_marginHorizontal="4dp"
+                android:text="隐藏后不显示准星/编号/轨迹标记，连点和回放照常执行；与悬浮工具条、录制窗的眼睛按钮同步。" />
             <Button android:id="@+id/recorder_button" android:layout_width="match_parent" android:layout_height="54dp"
                 android:layout_marginTop="10dp" android:background="@drawable/btn_white" android:fontFamily="sans-serif-medium"
                 android:text="打开录制器" android:textColor="@color/primary_dark" android:textSize="16sp" />

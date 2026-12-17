@@ -76,7 +76,9 @@ object OverlayController {
     fun refreshMarkers(context: Context) {
         val wm = ensureWindowManager(context)
         clearMarkers(wm)
-        if (!Prefs.getShowMarkers(context)) return
+        // 隐藏/无权限时也要同步眼睛按钮状态（主界面开关拨动后立即对齐）
+        syncHideButton()
+        if (!Prefs.getShowClickerMarkers(context)) return
         if (!canDrawOverlays(context)) return
 
         val app = appContext ?: context.applicationContext
@@ -285,11 +287,16 @@ object OverlayController {
         )
         val steps = config.steps + step
         Prefs.saveSteps(context, steps)
-        if (!Prefs.getShowMarkers(context)) {
-            Prefs.saveShowMarkers(context, true)
-        }
+        // 尊重用户的隐藏设置：不擅自打开标记，提示开启方式
         refreshMarkers(context)
-        toast(context, "已添加点位 ${steps.size}，拖动准星到目标位置")
+        toast(
+            context,
+            if (Prefs.getShowClickerMarkers(context)) {
+                "已添加点位 ${steps.size}，拖动准星到目标位置"
+            } else {
+                "已添加点位 ${steps.size}（标记已隐藏，点眼睛图标可显示）"
+            }
+        )
     }
 
     private fun onRemovePointClicked() {
@@ -319,10 +326,10 @@ object OverlayController {
 
     private fun onHideClicked() {
         val context = appContext ?: return
-        val show = !Prefs.getShowMarkers(context)
-        Prefs.saveShowMarkers(context, show)
+        val show = !Prefs.getShowClickerMarkers(context)
+        Prefs.saveShowClickerMarkers(context, show)
         refreshMarkers(context)
-        toast(context, if (show) "已显示点位标记" else "已隐藏点位标记")
+        toast(context, if (show) "已显示连点器点位" else "已隐藏连点器点位")
     }
 
     /** 任务状态变化时由辅助功能服务调用，同步播放图标和标记可触摸状态。 */
@@ -351,7 +358,7 @@ object OverlayController {
 
     private fun syncHideButton() {
         val context = appContext ?: return
-        val showing = Prefs.getShowMarkers(context)
+        val showing = Prefs.getShowClickerMarkers(context)
         hideButton?.setColorFilter(
             if (showing) UiStyle.ICON_TINT else UiStyle.TEXT_SECONDARY
         )

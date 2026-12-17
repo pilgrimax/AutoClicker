@@ -38,6 +38,8 @@ class MainActivity : Activity() {
     private val log = StringBuilder()
     // 程序化同步时钟浮窗开关状态时抑制监听，避免误触发跳转/提示
     private var suppressClockSwitch = false
+    // 程序化同步点位显示开关时抑制监听，避免重复刷新
+    private var suppressMarkerSwitches = false
     private var receiverRegistered = false
     // 应用内更新进行中（检查或下载）时防重复点击
     private var updateInProgress = false
@@ -78,6 +80,11 @@ class MainActivity : Activity() {
         binding.clockOverlaySwitch.isChecked = Prefs.getShowClockOverlay(this)
         suppressClockSwitch = false
         ClockOverlayController.sync(this)
+        // 同步点位显示开关（工具条/录制窗眼睛按钮改过时回来对齐）
+        suppressMarkerSwitches = true
+        binding.clickerMarkersSwitch.isChecked = Prefs.getShowClickerMarkers(this)
+        binding.recorderMarkersSwitch.isChecked = Prefs.getShowRecorderMarkers(this)
+        suppressMarkerSwitches = false
     }
 
     /** 定时卡下拉：第一项连点器，其后全部录制器脚本，默认选已定时的那个。 */
@@ -135,6 +142,24 @@ class MainActivity : Activity() {
         binding.clearStepsButton.setOnClickListener { clearClickSteps() }
         binding.crossAppSwitch.setOnCheckedChangeListener { _, checked ->
             Prefs.saveCrossApp(this, checked)
+        }
+        binding.clickerMarkersSwitch.setOnCheckedChangeListener { _, checked ->
+            if (!suppressMarkerSwitches) {
+                Prefs.saveShowClickerMarkers(this, checked)
+                // 工具条开着时立即显示/隐藏准星并同步眼睛按钮状态
+                if (OverlayController.isToolbarShowing) {
+                    OverlayController.refreshMarkers(this)
+                }
+                appendStatus(if (checked) "已显示连点器点位" else "已隐藏连点器点位（连点照常执行）")
+            }
+        }
+        binding.recorderMarkersSwitch.setOnCheckedChangeListener { _, checked ->
+            if (!suppressMarkerSwitches) {
+                Prefs.saveShowRecorderMarkers(this, checked)
+                // 录制窗开着时立即同步标记与眼睛按钮状态
+                RecorderController.syncMarkersVisibility()
+                appendStatus(if (checked) "已显示录制器点位" else "已隐藏录制器点位（回放照常执行）")
+            }
         }
         OverlayController.onToolbarVisibilityChanged = { showing ->
             runOnUiThread { updateLaunchButton(showing) }
@@ -248,11 +273,17 @@ class MainActivity : Activity() {
             y = (h / 2 + offset).coerceIn(0, (h - 1).coerceAtLeast(0))
         )
         Prefs.saveSteps(this, config.steps + step)
-        if (!Prefs.getShowMarkers(this)) Prefs.saveShowMarkers(this, true)
+        // 尊重用户的隐藏设置：不擅自打开标记
         if (OverlayController.isToolbarShowing) OverlayController.refreshMarkers(this)
         refreshClickerUi()
         reloadScheduleScripts()
-        toast("已添加点位 ${config.steps.size + 1}，启动连点器后拖动准星定位")
+        toast(
+            if (Prefs.getShowClickerMarkers(this)) {
+                "已添加点位 ${config.steps.size + 1}，启动连点器后拖动准星定位"
+            } else {
+                "已添加点位 ${config.steps.size + 1}（标记已隐藏，打开「显示连点器点位」后可拖动定位）"
+            }
+        )
     }
 
     private fun removeLastClickStep() {

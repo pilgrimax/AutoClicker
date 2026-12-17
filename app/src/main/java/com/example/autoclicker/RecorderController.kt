@@ -70,7 +70,9 @@ object RecorderController {
     private var script: RecordScript? = null
     private var dirty = false
     private var recording = false
-    private var markersVisible = true
+    /** 标记是否显示以 Prefs 为准（主界面开关与录制窗眼睛按钮共用）。 */
+    private fun markersVisible(): Boolean =
+        appContext?.let { Prefs.getShowRecorderMarkers(it) } ?: true
 
     // 回放执行模式：录制窗/捕获层/标记全部移除，只留底部停止按钮。
     // 可触摸的悬浮层会成为 dispatchGesture 注入手势的接收窗口，
@@ -218,7 +220,6 @@ object RecorderController {
         script = target
         dirty = false
         recording = false
-        markersVisible = true
 
         fun iconButton(
             iconRes: Int,
@@ -432,10 +433,11 @@ object RecorderController {
         recordButton?.setImageResource(
             if (recording) R.drawable.ic_stop else R.drawable.ic_record
         )
+        val showMarkers = markersVisible()
         hideButton?.setColorFilter(
-            if (markersVisible) UiStyle.ICON_TINT else UiStyle.TEXT_SECONDARY
+            if (showMarkers) UiStyle.ICON_TINT else UiStyle.TEXT_SECONDARY
         )
-        hideButton?.alpha = if (markersVisible) 1f else 0.45f
+        hideButton?.alpha = if (showMarkers) 1f else 0.45f
         applyPlayState(AutoClickAccessibilityService.instance?.isRunning == true)
     }
 
@@ -531,6 +533,7 @@ object RecorderController {
         val capture = CaptureView(
             context,
             completedActions = { script?.actions ?: emptyList() },
+            showMarkers = { Prefs.getShowRecorderMarkers(context) },
             onActionRecorded = { action -> onActionRecorded(action) }
         )
         val captureLayout = overlayParams(
@@ -670,8 +673,14 @@ object RecorderController {
             delayBeforeMs = manualDelay(current)
         )
         script = current.copy(actions = current.actions + action)
-        if (!markersVisible) markersVisible = true
-        markDirty("已添加点击步骤 ${script?.actions?.size ?: 0}，拖动编号标记定位")
+        // 尊重用户的隐藏设置：不擅自打开标记
+        markDirty(
+            if (markersVisible()) {
+                "已添加点击步骤 ${script?.actions?.size ?: 0}，拖动编号标记定位"
+            } else {
+                "已添加点击步骤 ${script?.actions?.size ?: 0}（标记已隐藏，点眼睛图标可显示）"
+            }
+        )
         refreshMarkers()
     }
 
@@ -700,10 +709,15 @@ object RecorderController {
             delayBeforeMs = manualDelay(current)
         )
         script = current.copy(actions = current.actions + action)
-        if (!markersVisible) markersVisible = true
+        // 尊重用户的隐藏设置：不擅自打开标记
         markDirty(
             "已添加${if (up) "上滑" else "下滑"}步骤 " +
-                "${script?.actions?.size ?: 0}，拖动编号标记定位，编辑可改起止坐标"
+                "${script?.actions?.size ?: 0}" +
+                if (markersVisible()) {
+                    "，拖动编号标记定位，编辑可改起止坐标"
+                } else {
+                    "（标记已隐藏，点眼睛图标可显示），编辑可改起止坐标"
+                }
         )
         refreshMarkers()
     }
@@ -1063,9 +1077,21 @@ object RecorderController {
     }
 
     private fun toggleMarkers() {
-        markersVisible = !markersVisible
-        refreshPanel(if (markersVisible) "已显示动作标记" else "已隐藏动作标记")
+        val context = appContext ?: return
+        val show = !Prefs.getShowRecorderMarkers(context)
+        Prefs.saveShowRecorderMarkers(context, show)
+        refreshPanel(if (show) "已显示录制器点位" else "已隐藏录制器点位")
         refreshMarkers()
+        // 录制中切换时同步刷新捕获层轨迹绘制
+        captureView?.invalidate()
+    }
+
+    /** 主界面开关拨动后调用：同步眼睛按钮、编号标记与录制轨迹绘制。 */
+    fun syncMarkersVisibility() {
+        if (panelView == null && captureView == null) return
+        refreshPanel(null)
+        refreshMarkers()
+        captureView?.invalidate()
     }
 
     private fun openSettings() {
@@ -1132,7 +1158,7 @@ object RecorderController {
         clearMarkers()
         val current = script ?: return
         val context = appContext ?: return
-        if (panelView == null || recording || playbackActive || !markersVisible) return
+        if (panelView == null || recording || playbackActive || !markersVisible()) return
         if (!canDrawOverlays(context)) return
 
         // 标记缩小（40dp → 32dp），仍可拖动定位
@@ -1310,6 +1336,7 @@ object RecorderController {
     private class CaptureView(
         context: Context,
         private val completedActions: () -> List<ScriptAction>,
+        private val showMarkers: () -> Boolean,
         private val onActionRecorded: (ScriptAction) -> Unit
     ) : View(context) {
 
@@ -1368,6 +1395,8 @@ object RecorderController {
                 bannerTextPaint
             )
 
+            // 标记隐藏时不画编号圆点/轨迹线（录制捕获照常，只是不显示）
+            if (!showMarkers()) return
             // 已录动作：起点编号圆点，滑动动作连轨迹线。
             // 坐标存的是屏幕绝对坐标，绘制要减去捕获窗口在屏幕上的原点，
             // 否则窗口被状态栏等内缩时反馈轨迹会整体偏移、误导落点判断
