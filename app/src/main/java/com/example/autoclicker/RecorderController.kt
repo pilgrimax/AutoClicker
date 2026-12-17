@@ -1,7 +1,10 @@
 package com.example.autoclicker
 
 import android.app.AlertDialog
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
@@ -86,6 +89,71 @@ object RecorderController {
     fun canDrawOverlays(context: Context): Boolean =
         Settings.canDrawOverlays(context)
 
+    /** 无障碍服务是否已在系统设置中开启（不代表已连接，连接看 instance）。 */
+    fun isAccessibilityEnabled(context: Context): Boolean {
+        val expected = ComponentName(context, AutoClickAccessibilityService::class.java)
+        val enabledServices = Settings.Secure.getString(
+            context.contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        return enabledServices.split(":").any {
+            ComponentName.unflattenFromString(it) == expected
+        }
+    }
+
+    /** 跳转系统悬浮窗授权页（本应用页，失败退回列表页）。 */
+    fun openOverlaySettings(context: Context) {
+        try {
+            context.startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${context.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: Exception) {
+            try {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (_: Exception) {
+                toast(context, "请在系统设置中手动允许悬浮窗权限")
+            }
+        }
+    }
+
+    /** 跳转系统无障碍设置页。 */
+    fun openAccessibilitySettings(context: Context) {
+        try {
+            context.startActivity(
+                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: Exception) {
+            toast(context, "请在系统设置中手动开启辅助功能权限")
+        }
+    }
+
+    /**
+     * 录制器权限检查：缺悬浮窗或无障碍时提示并直接跳转对应授权界面，
+     * 返回 false 阻止本次操作；两个都缺时先跳悬浮窗，授予后再操作
+     * 会再跳无障碍。打开录制窗、点录制、点播放都走这里，
+     * 不再只弹一句提示让用户自己找设置入口。
+     */
+    fun ensurePermissions(context: Context): Boolean {
+        if (!canDrawOverlays(context)) {
+            toast(context, "录制器需要悬浮窗权限，请在系统设置中允许")
+            openOverlaySettings(context)
+            return false
+        }
+        if (!isAccessibilityEnabled(context)) {
+            toast(context, "录制器需要辅助功能权限，请在系统设置中开启「任务自动点击器」")
+            openAccessibilitySettings(context)
+            return false
+        }
+        return true
+    }
+
     private fun ensureWindowManager(context: Context): WindowManager {
         val app = context.applicationContext
         appContext = app
@@ -122,9 +190,17 @@ object RecorderController {
 
     // ---------- 录制悬浮窗 ----------
 
-    /** 显示录制悬浮窗并载入脚本。无悬浮窗权限或添加失败返回 false。 */
+    /**
+     * 显示录制悬浮窗并载入脚本。缺悬浮窗/无障碍权限时跳转对应授权
+     * 界面并返回 false；脚本回放中不打开（回放只留停止按钮，
+     * 录制窗盖回来会吃掉注入手势），先停止再打开。
+     */
     fun showPanel(context: Context, target: RecordScript): Boolean {
-        if (!canDrawOverlays(context)) return false
+        if (AutoClickAccessibilityService.instance?.isRunning == true) {
+            toast(context, "脚本回放中，先点停止按钮停止再打开录制窗")
+            return false
+        }
+        if (!ensurePermissions(context)) return false
         // 与点击器工具条互斥，避免两套标记/窗口互相干扰
         OverlayController.hideToolbar()
         if (playbackActive) exitPlaybackMode()
@@ -444,6 +520,8 @@ object RecorderController {
             toast(context, "脚本回放中，先停止再录制")
             return
         }
+        // 录制窗打开后权限也可能被收回，点录制时再查一次并跳转授权
+        if (!ensurePermissions(context)) return
         clearMarkers()
         val capture = CaptureView(
             context,
@@ -519,12 +597,15 @@ object RecorderController {
             return
         }
         val service = AutoClickAccessibilityService.instance
-        if (service == null) {
-            toast(context, "辅助功能服务未运行，请先在应用内开启")
+        if (service?.isRunning == true) {
+            service.stopTask()
             return
         }
-        if (service.isRunning) {
-            service.stopTask()
+        if (!ensurePermissions(context)) return
+        if (service == null) {
+            // 设置里已开启但服务未连接（被系统杀掉等），跳无障碍页重开
+            toast(context, "辅助功能服务未连接，请在系统设置中重新开启「任务自动点击器」")
+            openAccessibilitySettings(context)
             return
         }
         val current = script ?: return
@@ -542,16 +623,16 @@ object RecorderController {
             return
         }
         val current = script ?: return
-        val metrics = context.resources.displayMetrics
+        val (screenWidth, screenHeight) = ScreenSize.realSize(context)
         val offset = (current.actions.size % 6) * dp(context, 36)
         val action = ScriptAction(
             type = ScriptAction.TYPE_CLICK,
             points = listOf(
                 ScriptPoint(
-                    x = (metrics.widthPixels / 2 + offset)
-                        .coerceIn(0, metrics.widthPixels - 1),
-                    y = (metrics.heightPixels / 2 + offset)
-                        .coerceIn(0, metrics.heightPixels - 1)
+                    x = (screenWidth / 2 + offset)
+                        .coerceIn(0, screenWidth - 1),
+                    y = (screenHeight / 2 + offset)
+                        .coerceIn(0, screenHeight - 1)
                 )
             ),
             durationMs = current.settings.durationMs,
@@ -638,17 +719,21 @@ object RecorderController {
         captureParams = null
         recording = false
         clearMarkers()
+        // 无条件移除录制窗：panelHiddenForPlayback 标记可能与实际窗口
+        // 状态不一致（过期的状态回调把窗口恢复过），不能靠标记判断
         val panel = panelView
-        if (panel != null && !panelHiddenForPlayback) {
+        if (panel != null) {
             try {
                 wm.removeView(panel)
-                panelHiddenForPlayback = true
             } catch (_: Exception) {
-                panelHiddenForPlayback = false
+                // 本就未挂载时忽略，结束时按标记恢复
             }
+            panelHiddenForPlayback = true
         }
         playbackActive = true
-        if (stopButtonView == null && canDrawOverlays(app)) {
+        // 停止按钮每次重建，保证它确实挂在屏幕上（旧引用可能已被移除）
+        removeStopButton()
+        if (canDrawOverlays(app)) {
             val button = Button(app).apply {
                 text = "停止"
                 textSize = 16f
@@ -672,8 +757,15 @@ object RecorderController {
         }
     }
 
-    /** 回放结束（完成/停止/异常）后恢复录制窗与标记。 */
+    /**
+     * 回放结束（完成/停止/异常）后恢复录制窗与标记。
+     * 任务仍在运行时直接忽略：startScript 里先调 stopTask() 停旧任务，
+     * 它异步 post 的 updateTaskStatus(running=false) 会在
+     * enterPlaybackMode() 关窗之后才执行，若照单恢复，录制窗和标记
+     * 会在回放全程盖在屏幕上、停止按钮反被移除（1.6.6 实测问题）。
+     */
     fun exitPlaybackMode() {
+        if (AutoClickAccessibilityService.instance?.isRunning == true) return
         if (!playbackActive && stopButtonView == null) return
         playbackActive = false
         removeStopButton()
@@ -803,9 +895,9 @@ object RecorderController {
             .setView(scroll)
             .setNegativeButton("取消", null)
             .setPositiveButton("保存") { _, _ ->
-                val metrics = context.resources.displayMetrics
-                val maxX = (metrics.widthPixels - 1).coerceAtLeast(0)
-                val maxY = (metrics.heightPixels - 1).coerceAtLeast(0)
+                val (screenWidth, screenHeight) = ScreenSize.realSize(context)
+                val maxX = (screenWidth - 1).coerceAtLeast(0)
+                val maxY = (screenHeight - 1).coerceAtLeast(0)
                 fun parse(input: EditText?, fallback: Long): Long =
                     input?.text?.toString()?.toLongOrNull() ?: fallback
                 val newStart = ScriptPoint(
@@ -898,7 +990,33 @@ object RecorderController {
     /** 任务状态变化时由辅助功能服务调用，同步播放图标和标记可触摸状态。 */
     fun updateTaskStatus(message: String?, running: Boolean) {
         mainHandler.post {
-            if (!running) exitPlaybackMode()
+            // 过期的停止回调（新任务已启动）不能恢复录制窗，见 exitPlaybackMode
+            val actuallyRunning =
+                AutoClickAccessibilityService.instance?.isRunning == true
+            if (!running && !actuallyRunning) exitPlaybackMode()
+            if (running && playbackActive) {
+                // 自愈：回放中若录制窗/标记被别的路径恢复回来，再移除，
+                // 只留停止按钮，避免悬浮层吃掉注入手势
+                val panel = panelView
+                if (panel != null && panel.isAttachedToWindow) {
+                    try {
+                        windowManager?.removeView(panel)
+                    } catch (_: Exception) {
+                        // 已被系统移除时忽略
+                    }
+                    panelHiddenForPlayback = true
+                }
+                if (markerViews.isNotEmpty()) clearMarkers()
+                captureView?.let { view ->
+                    try {
+                        windowManager?.removeView(view)
+                    } catch (_: Exception) {
+                        // 已被系统移除时忽略
+                    }
+                    captureView = null
+                    captureParams = null
+                }
+            }
             if (panelView == null) return@post
             applyPlayState(running)
             if (!playbackActive) setMarkersTouchable(!running)
@@ -1008,11 +1126,12 @@ object RecorderController {
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val metrics = view.resources.displayMetrics
-                    params.x = (startX + (event.rawX - downRawX).toInt())
-                        .coerceIn(-view.width / 2, metrics.widthPixels - view.width / 2)
-                    params.y = (startY + (event.rawY - downRawY).toInt())
-                        .coerceIn(-view.height / 2, metrics.heightPixels - view.height / 2)
+                    val (screenWidth, screenHeight) =
+                        ScreenSize.realSize(view.context)
+                    params.x = (startX + (event.rawX - downRawX).roundToInt())
+                        .coerceIn(-view.width / 2, screenWidth - view.width / 2)
+                    params.y = (startY + (event.rawY - downRawY).roundToInt())
+                        .coerceIn(-view.height / 2, screenHeight - view.height / 2)
                     try {
                         wm.updateViewLayout(view, params)
                     } catch (_: Exception) {
@@ -1036,14 +1155,15 @@ object RecorderController {
     private fun shiftAction(index: Int, dx: Int, dy: Int) {
         val current = script ?: return
         if (index !in current.actions.indices) return
-        val metrics = (appContext ?: return).resources.displayMetrics
+        val (screenWidth, screenHeight) =
+            ScreenSize.realSize(appContext ?: return)
         val actions = current.actions.toMutableList()
         val action = actions[index]
         actions[index] = action.copy(
             points = action.points.map { point ->
                 ScriptPoint(
-                    x = (point.x + dx).coerceIn(0, metrics.widthPixels - 1),
-                    y = (point.y + dy).coerceIn(0, metrics.heightPixels - 1)
+                    x = (point.x + dx).coerceIn(0, screenWidth - 1),
+                    y = (point.y + dy).coerceIn(0, screenHeight - 1)
                 )
             }
         )
@@ -1072,11 +1192,12 @@ object RecorderController {
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val metrics = view.resources.displayMetrics
-                    params.x = (startX + (event.rawX - downRawX).toInt())
-                        .coerceIn(0, (metrics.widthPixels - view.width).coerceAtLeast(0))
-                    params.y = (startY + (event.rawY - downRawY).toInt())
-                        .coerceIn(0, (metrics.heightPixels - view.height).coerceAtLeast(0))
+                    val (screenWidth, screenHeight) =
+                        ScreenSize.realSize(view.context)
+                    params.x = (startX + (event.rawX - downRawX).roundToInt())
+                        .coerceIn(0, (screenWidth - view.width).coerceAtLeast(0))
+                    params.y = (startY + (event.rawY - downRawY).roundToInt())
+                        .coerceIn(0, (screenHeight - view.height).coerceAtLeast(0))
                     try {
                         wm.updateViewLayout(view, params)
                     } catch (_: Exception) {
@@ -1156,27 +1277,33 @@ object RecorderController {
                 bannerTextPaint
             )
 
-            // 已录动作：起点编号圆点，滑动动作连轨迹线
+            // 已录动作：起点编号圆点，滑动动作连轨迹线。
+            // 坐标存的是屏幕绝对坐标，绘制要减去捕获窗口在屏幕上的原点，
+            // 否则窗口被状态栏等内缩时反馈轨迹会整体偏移、误导落点判断
+            val origin = IntArray(2)
+            getLocationOnScreen(origin)
+            fun viewX(point: ScriptPoint) = point.x - origin[0].toFloat()
+            fun viewY(point: ScriptPoint) = point.y - origin[1].toFloat()
             completedActions().forEachIndexed { index, action ->
                 if (action.isSwipe && action.points.size > 1) {
                     val path = Path()
                     action.points.forEachIndexed { i, point ->
                         if (i == 0) {
-                            path.moveTo(point.x.toFloat(), point.y.toFloat())
+                            path.moveTo(viewX(point), viewY(point))
                         } else {
-                            path.lineTo(point.x.toFloat(), point.y.toFloat())
+                            path.lineTo(viewX(point), viewY(point))
                         }
                     }
                     canvas.drawPath(path, trailPaint)
                 }
                 val first = action.points.first()
                 val radius = 14f * density
-                canvas.drawCircle(first.x.toFloat(), first.y.toFloat(), radius, dotPaint)
-                val textBaseline = first.y -
+                canvas.drawCircle(viewX(first), viewY(first), radius, dotPaint)
+                val textBaseline = viewY(first) -
                     (numberPaint.descent() + numberPaint.ascent()) / 2f
                 canvas.drawText(
                     (index + 1).toString(),
-                    first.x.toFloat(),
+                    viewX(first),
                     textBaseline,
                     numberPaint
                 )
@@ -1186,19 +1313,42 @@ object RecorderController {
                 val path = Path()
                 currentPoints.forEachIndexed { i, point ->
                     if (i == 0) {
-                        path.moveTo(point.x.toFloat(), point.y.toFloat())
+                        path.moveTo(viewX(point), viewY(point))
                     } else {
-                        path.lineTo(point.x.toFloat(), point.y.toFloat())
+                        path.lineTo(viewX(point), viewY(point))
                     }
                 }
                 canvas.drawPath(path, trailPaint)
                 val last = currentPoints.last()
                 canvas.drawCircle(
-                    last.x.toFloat(),
-                    last.y.toFloat(),
+                    viewX(last),
+                    viewY(last),
                     8f * density,
                     dotPaint
                 )
+            }
+        }
+
+        /**
+         * 把一个屏幕坐标点并入当前轨迹：更新最大位移，按最小间距抽稀。
+         * 坐标四舍五入（旧版截断有平均半个像素的系统性偏差）。
+         */
+        private fun addPoint(rawX: Float, rawY: Float) {
+            maxDisplacement = maxOf(
+                maxDisplacement,
+                hypot(rawX - downX, rawY - downY)
+            )
+            val point = ScriptPoint(rawX.roundToInt(), rawY.roundToInt())
+            val last = currentPoints.lastOrNull()
+            if (last == null ||
+                hypot(
+                    (point.x - last.x).toFloat(),
+                    (point.y - last.y).toFloat()
+                ) >= MIN_POINT_DISTANCE_PX
+            ) {
+                if (currentPoints.size < MAX_RECORDED_POINTS) {
+                    currentPoints.add(point)
+                }
             }
         }
 
@@ -1211,39 +1361,38 @@ object RecorderController {
                     downY = event.rawY
                     maxDisplacement = 0f
                     currentPoints.clear()
-                    currentPoints.add(
-                        ScriptPoint(event.rawX.toInt(), event.rawY.toInt())
-                    )
+                    addPoint(event.rawX, event.rawY)
                     invalidate()
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (!tracking) return true
-                    val dx = event.rawX - downX
-                    val dy = event.rawY - downY
-                    maxDisplacement = maxOf(maxDisplacement, hypot(dx, dy))
-                    val last = currentPoints.lastOrNull()
-                    val point = ScriptPoint(event.rawX.toInt(), event.rawY.toInt())
-                    if (last == null ||
-                        hypot(
-                            (point.x - last.x).toFloat(),
-                            (point.y - last.y).toFloat()
-                        ) >= MIN_POINT_DISTANCE_PX
-                    ) {
-                        if (currentPoints.size < MAX_RECORDED_POINTS) {
-                            currentPoints.add(point)
-                        }
+                    // 补齐系统批量投递的历史点：快速滑动时一个 MOVE
+                    // 事件里藏着多个采样点，只取当前点会让轨迹变稀、
+                    // 拐弯被拉直。历史点只有窗口坐标，用当前事件的
+                    // raw 与窗口坐标之差（窗口原点）换算回屏幕坐标
+                    val originX = event.rawX - event.x
+                    val originY = event.rawY - event.y
+                    for (i in 0 until event.historySize) {
+                        addPoint(
+                            event.getHistoricalX(i) + originX,
+                            event.getHistoricalY(i) + originY
+                        )
                     }
+                    addPoint(event.rawX, event.rawY)
                     invalidate()
                     return true
                 }
                 MotionEvent.ACTION_UP -> {
                     if (!tracking) return true
                     tracking = false
-                    val upPoint = ScriptPoint(event.rawX.toInt(), event.rawY.toInt())
-                    val dx = event.rawX - downX
-                    val dy = event.rawY - downY
-                    maxDisplacement = maxOf(maxDisplacement, hypot(dx, dy))
+                    maxDisplacement = maxOf(
+                        maxDisplacement,
+                        hypot(event.rawX - downX, event.rawY - downY)
+                    )
+                    val upPoint = ScriptPoint(
+                        event.rawX.roundToInt(), event.rawY.roundToInt()
+                    )
                     if (currentPoints.lastOrNull() != upPoint &&
                         currentPoints.size < MAX_RECORDED_POINTS
                     ) {
@@ -1257,11 +1406,21 @@ object RecorderController {
                     }
                     lastEndTime = event.eventTime
                     val action = if (maxDisplacement < CLICK_SLOP_DP * density) {
+                        // 点击取整段触摸的质心：手指按下到抬起的微小漂移
+                        // 取平均，比只用按下点更接近用户意图的落点
+                        val centroid = if (currentPoints.isEmpty()) {
+                            upPoint
+                        } else {
+                            ScriptPoint(
+                                currentPoints.sumOf { it.x }.toFloat()
+                                    .div(currentPoints.size).roundToInt(),
+                                currentPoints.sumOf { it.y }.toFloat()
+                                    .div(currentPoints.size).roundToInt()
+                            )
+                        }
                         ScriptAction(
                             type = ScriptAction.TYPE_CLICK,
-                            points = listOf(
-                                ScriptPoint(downX.toInt(), downY.toInt())
-                            ),
+                            points = listOf(centroid),
                             durationMs = duration,
                             delayBeforeMs = delayBefore
                         )
@@ -1290,7 +1449,7 @@ object RecorderController {
         }
 
         companion object {
-            private const val MIN_POINT_DISTANCE_PX = 8f
+            private const val MIN_POINT_DISTANCE_PX = 4f
             private const val CLICK_SLOP_DP = 18f
             private const val MAX_RECORDED_POINTS = 500
         }

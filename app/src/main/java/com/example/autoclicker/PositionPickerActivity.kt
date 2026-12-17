@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import com.example.autoclicker.databinding.ActivityPositionPickerBinding
+import kotlin.math.roundToInt
 
 class PositionPickerActivity : Activity() {
 
@@ -41,14 +42,14 @@ class PositionPickerActivity : Activity() {
                 MotionEvent.ACTION_DOWN,
                 MotionEvent.ACTION_MOVE -> {
                     binding.coordText.text =
-                        "X: ${event.rawX.toInt()}  Y: ${event.rawY.toInt()}\n松开确认"
+                        "X: ${event.rawX.roundToInt()}  Y: ${event.rawY.roundToInt()}\n松开确认"
                     showMarker(event.rawX, event.rawY)
                     true
                 }
 
                 MotionEvent.ACTION_UP -> {
-                    val x = event.rawX.toInt()
-                    val y = event.rawY.toInt()
+                    val x = event.rawX.roundToInt()
+                    val y = event.rawY.roundToInt()
                     setResult(
                         RESULT_OK,
                         Intent()

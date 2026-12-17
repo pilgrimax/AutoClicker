@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.TimePickerDialog
 import android.content.BroadcastReceiver
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -111,7 +110,7 @@ class RecorderActivity : Activity() {
     }
 
     private fun createScript() {
-        if (!ensureOverlayPermission()) return
+        if (!RecorderController.ensurePermissions(this)) return
         val suffix = SimpleDateFormat("HHmm", Locale.getDefault()).format(Date())
         val script = RecordScript(
             id = System.currentTimeMillis(),
@@ -123,43 +122,11 @@ class RecorderActivity : Activity() {
     }
 
     private fun openRecorderWindow(script: RecordScript) {
-        if (!ensureOverlayPermission()) return
+        if (!RecorderController.ensurePermissions(this)) return
         if (RecorderController.showPanel(this, script)) {
             toast("录制窗已打开：切到目标应用，点录制按钮开始录制")
-        } else {
-            toast("录制窗打开失败，请检查悬浮窗权限")
         }
-    }
-
-    private fun ensureOverlayPermission(): Boolean {
-        if (RecorderController.canDrawOverlays(this)) return true
-        toast("录制器需要先授予悬浮窗权限")
-        try {
-            startActivity(
-                Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:$packageName")
-                )
-            )
-        } catch (_: Exception) {
-            try {
-                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
-            } catch (_: Exception) {
-                toast("请在系统设置中手动允许悬浮窗权限")
-            }
-        }
-        return false
-    }
-
-    private fun isAccessibilityEnabled(): Boolean {
-        val expected = ComponentName(this, AutoClickAccessibilityService::class.java)
-        val enabledServices = Settings.Secure.getString(
-            contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        return enabledServices.split(":").any {
-            ComponentName.unflattenFromString(it) == expected
-        }
+        // 打开失败的原因（回放中/权限）已由 showPanel 提示或跳转授权
     }
 
     private fun togglePlay(script: RecordScript) {
@@ -168,23 +135,19 @@ class RecorderActivity : Activity() {
             service.stopTask()
             return
         }
-        if (!isAccessibilityEnabled()) {
-            toast("请先开启辅助功能权限")
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            return
-        }
+        if (!RecorderController.ensurePermissions(this)) return
         if (script.actions.isEmpty()) {
             toast("脚本还没有动作，点脚本行打开录制窗先录制")
             return
         }
         if (service == null) {
-            toast("辅助功能服务尚未连接，请稍后重试")
+            toast("辅助功能服务未连接，请在系统设置中重新开启「任务自动点击器」")
+            RecorderController.openAccessibilitySettings(this)
             return
         }
-        // 有悬浮窗权限时顺带打开录制窗，方便在目标应用里停止
-        if (RecorderController.canDrawOverlays(this) &&
-            !RecorderController.isPanelShowing
-        ) {
+        // 顺带打开录制窗：回放开始它会自动关闭只留停止按钮，
+        // 结束后恢复，方便在目标应用里停止和继续调整
+        if (!RecorderController.isPanelShowing) {
             RecorderController.showPanel(this, script)
         }
         service.startScript(script)
@@ -221,9 +184,9 @@ class RecorderActivity : Activity() {
     }
 
     private fun scheduleScript(script: RecordScript) {
-        if (!isAccessibilityEnabled()) {
+        if (!RecorderController.isAccessibilityEnabled(this)) {
             toast("请先开启辅助功能权限")
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            RecorderController.openAccessibilitySettings(this)
             return
         }
         if (script.actions.isEmpty()) {

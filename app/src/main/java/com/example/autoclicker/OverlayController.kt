@@ -16,6 +16,7 @@ import android.widget.LinearLayout
 import android.widget.ImageButton
 import android.widget.Toast
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * 悬浮层管理（1.2 起按常见点击器的交互结构）：
@@ -255,7 +256,8 @@ object OverlayController {
         val context = appContext ?: return
         val service = AutoClickAccessibilityService.instance
         if (service == null) {
-            toast(context, "辅助功能服务未运行，请先在应用内开启")
+            toast(context, "辅助功能服务未运行，请在系统设置中开启「任务自动点击器」")
+            RecorderController.openAccessibilitySettings(context)
             return
         }
         if (service.isRunning) {
@@ -273,12 +275,12 @@ object OverlayController {
     private fun onAddPointClicked() {
         val context = appContext ?: return
         val config = Prefs.loadConfig(context)
-        val metrics = context.resources.displayMetrics
+        val (screenWidth, screenHeight) = ScreenSize.realSize(context)
         // 新点位放在屏幕中央附近，逐个错开，避免完全重叠
         val offset = (config.steps.size % 6) * dp(context, 36)
         val step = ClickStep(
-            x = (metrics.widthPixels / 2 + offset).coerceIn(0, metrics.widthPixels - 1),
-            y = (metrics.heightPixels / 2 + offset).coerceIn(0, metrics.heightPixels - 1)
+            x = (screenWidth / 2 + offset).coerceIn(0, screenWidth - 1),
+            y = (screenHeight / 2 + offset).coerceIn(0, screenHeight - 1)
         )
         val steps = config.steps + step
         Prefs.saveSteps(context, steps)
@@ -422,11 +424,12 @@ object OverlayController {
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val metrics = view.resources.displayMetrics
-                    params.x = (startX + (event.rawX - downRawX).toInt())
-                        .coerceIn(-view.width / 2, metrics.widthPixels - view.width / 2)
-                    params.y = (startY + (event.rawY - downRawY).toInt())
-                        .coerceIn(-view.height / 2, metrics.heightPixels - view.height / 2)
+                    val (screenWidth, screenHeight) =
+                        ScreenSize.realSize(view.context)
+                    params.x = (startX + (event.rawX - downRawX).roundToInt())
+                        .coerceIn(-view.width / 2, screenWidth - view.width / 2)
+                    params.y = (startY + (event.rawY - downRawY).roundToInt())
+                        .coerceIn(-view.height / 2, screenHeight - view.height / 2)
                     try {
                         wm.updateViewLayout(view, params)
                     } catch (_: Exception) {
@@ -478,11 +481,12 @@ object OverlayController {
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val metrics = view.resources.displayMetrics
-                    params.x = (startX + (event.rawX - downRawX).toInt())
-                        .coerceIn(0, (metrics.widthPixels - view.width).coerceAtLeast(0))
-                    params.y = (startY + (event.rawY - downRawY).toInt())
-                        .coerceIn(0, (metrics.heightPixels - view.height).coerceAtLeast(0))
+                    val (screenWidth, screenHeight) =
+                        ScreenSize.realSize(view.context)
+                    params.x = (startX + (event.rawX - downRawX).roundToInt())
+                        .coerceIn(0, (screenWidth - view.width).coerceAtLeast(0))
+                    params.y = (startY + (event.rawY - downRawY).roundToInt())
+                        .coerceIn(0, (screenHeight - view.height).coerceAtLeast(0))
                     try {
                         wm.updateViewLayout(view, params)
                     } catch (_: Exception) {

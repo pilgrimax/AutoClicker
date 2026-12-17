@@ -445,18 +445,21 @@ class AutoClickAccessibilityService : AccessibilityService() {
         action: ScriptAction,
         settings: ScriptSettings
     ): Boolean {
-        val metrics = resources.displayMetrics
-        val maxX = (metrics.widthPixels - 1).coerceAtLeast(0)
-        val maxY = (metrics.heightPixels - 1).coerceAtLeast(0)
+        // 用真实屏幕尺寸钳制：displayMetrics 在部分机型只报可用区域，
+        // 会把靠近导航栏/边缘的录制点位往里拉偏
+        val (screenWidth, screenHeight) = ScreenSize.realSize(this)
+        val maxX = (screenWidth - 1).coerceAtLeast(0)
+        val maxY = (screenHeight - 1).coerceAtLeast(0)
         val (dx, dy) = randomOffset(settings.randomRadiusPx)
 
-        // 轨迹点过多时抽稀，避免 Path 过长导致手势被系统拒绝；
-        // 去掉连续重复点，避免零长度线段让系统取消手势
-        val sampled = samplePoints(action.points, MAX_TRAJECTORY_POINTS)
-            .fold(mutableListOf<ScriptPoint>()) { acc, point ->
-                if (acc.lastOrNull() != point) acc.add(point)
-                acc
-            }
+        // 滑动轨迹平滑 + 等弧长重采样：录制点疏密不均、带手指抖动，
+        // 直接连折线回放方向会抖、速度忽快忽慢；平滑后按等间距取点，
+        // 起止点保持录制原值。点击单点不处理
+        val sampled = if (action.isSwipe) {
+            smoothAndResample(action.points)
+        } else {
+            action.points
+        }
         if (sampled.isEmpty()) return false
         val path = Path()
         sampled.forEachIndexed { i, point ->
@@ -532,18 +535,80 @@ class AutoClickAccessibilityService : AccessibilityService() {
         return result ?: false
     }
 
-    private fun samplePoints(
-        points: List<ScriptPoint>,
-        maxPoints: Int
-    ): List<ScriptPoint> {
-        if (points.size <= maxPoints) return points
-        val result = mutableListOf<ScriptPoint>()
-        val step = (points.size - 1).toDouble() / (maxPoints - 1)
-        for (i in 0 until maxPoints) {
-            result.add(points[(i * step).toInt().coerceIn(0, points.lastIndex)])
+    /**
+     * 滑动轨迹平滑 + 等弧长重采样：
+     * 1. 去连续重复点（零长度线段会让系统取消手势）；
+     * 2. Chaikin 切角平滑一轮（起止点原样保留），去掉手指抖动；
+     * 3. 按弧长等间距重采样，间距约 RESAMPLE_SPACING_PX、总数封顶
+     *    MAX_TRAJECTORY_POINTS，避免 Path 过长被系统拒绝，
+     *    同时让回放速度沿轨迹均匀。起止点始终是录制原值。
+     */
+    private fun smoothAndResample(points: List<ScriptPoint>): List<ScriptPoint> {
+        val deduped = points.fold(mutableListOf<ScriptPoint>()) { acc, point ->
+            if (acc.lastOrNull() != point) acc.add(point)
+            acc
         }
-        if (result.last() != points.last()) {
-            result[result.lastIndex] = points.last()
+        if (deduped.size <= 2) return deduped
+
+        val smoothed = mutableListOf(deduped.first())
+        for (i in 0 until deduped.lastIndex) {
+            val a = deduped[i]
+            val b = deduped[i + 1]
+            smoothed.add(
+                ScriptPoint(
+                    (a.x * 0.75 + b.x * 0.25).roundToInt(),
+                    (a.y * 0.75 + b.y * 0.25).roundToInt()
+                )
+            )
+            smoothed.add(
+                ScriptPoint(
+                    (a.x * 0.25 + b.x * 0.75).roundToInt(),
+                    (a.y * 0.25 + b.y * 0.75).roundToInt()
+                )
+            )
+        }
+        smoothed.add(deduped.last())
+
+        // 累计弧长
+        val cumulative = DoubleArray(smoothed.size)
+        for (i in 1 until smoothed.size) {
+            val dx = (smoothed[i].x - smoothed[i - 1].x).toDouble()
+            val dy = (smoothed[i].y - smoothed[i - 1].y).toDouble()
+            cumulative[i] = cumulative[i - 1] + sqrt(dx * dx + dy * dy)
+        }
+        val totalLength = cumulative.last()
+        if (totalLength < 1.0) return listOf(deduped.first(), deduped.last())
+
+        val segments = (totalLength / RESAMPLE_SPACING_PX).toInt()
+            .coerceIn(1, MAX_TRAJECTORY_POINTS - 1)
+        val result = mutableListOf<ScriptPoint>()
+        var segIndex = 1
+        for (i in 0..segments) {
+            val target = totalLength * i / segments
+            while (segIndex < smoothed.lastIndex &&
+                cumulative[segIndex] < target
+            ) {
+                segIndex++
+            }
+            val segStart = cumulative[segIndex - 1]
+            val segLength = cumulative[segIndex] - segStart
+            val ratio = if (segLength <= 0.0) {
+                0.0
+            } else {
+                ((target - segStart) / segLength).coerceIn(0.0, 1.0)
+            }
+            val a = smoothed[segIndex - 1]
+            val b = smoothed[segIndex]
+            val point = ScriptPoint(
+                (a.x + (b.x - a.x) * ratio).roundToInt(),
+                (a.y + (b.y - a.y) * ratio).roundToInt()
+            )
+            if (result.lastOrNull() != point) result.add(point)
+        }
+        // 起止点用录制原值，不受平滑/取整影响
+        if (result.isNotEmpty()) {
+            result[0] = deduped.first()
+            result[result.lastIndex] = deduped.last()
         }
         return result
     }
@@ -557,9 +622,9 @@ class AutoClickAccessibilityService : AccessibilityService() {
     }
 
     private fun randomPoint(step: ClickStep, radiusPx: Int): Pair<Int, Int> {
-        val metrics = resources.displayMetrics
-        val maxX = metrics.widthPixels.coerceAtLeast(1)
-        val maxY = metrics.heightPixels.coerceAtLeast(1)
+        val (screenWidth, screenHeight) = ScreenSize.realSize(this)
+        val maxX = screenWidth.coerceAtLeast(1)
+        val maxY = screenHeight.coerceAtLeast(1)
 
         if (radiusPx <= 0) {
             return step.x.coerceIn(0, maxX - 1) to step.y.coerceIn(0, maxY - 1)
@@ -598,6 +663,8 @@ class AutoClickAccessibilityService : AccessibilityService() {
         const val EXTRA_STATUS = "status"
         private const val MAX_CONSECUTIVE_FAILURES = 5
         private const val MAX_TRAJECTORY_POINTS = 100
+        // 轨迹重采样间距：约每这么多像素取一个点，速度沿轨迹均匀
+        private const val RESAMPLE_SPACING_PX = 24.0
         // 动作间隔封顶：录制时停顿再久，回放最多等这么久
         private const val MAX_ACTION_DELAY_MS = 60_000L
         // 相邻手势之间的收尾间隔，避免下一个手势被系统取消
