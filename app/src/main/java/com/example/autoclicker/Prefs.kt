@@ -4,7 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** 连点器点位类型（1.7.6 新增，参考***加功能菜单）。 */
+/** 连点器点位类型（1.7.6 新增，加功能菜单）。 */
 enum class StepType(val key: String, val label: String) {
     CLICK("click", "点击"),
     SWIPE("swipe", "滑动"),

@@ -293,7 +293,7 @@ object OverlayController {
         service.startTask(config)
     }
 
-    /** ＋加功能菜单（1.7.6，参考***）：选类型后在屏幕中央生成对应准星。 */
+    /** ＋加功能菜单（1.7.6）：选类型后在屏幕中央生成对应准星。 */
     private fun showAddMenu() {
         val context = appContext ?: return
         val wm = ensureWindowManager(context)
