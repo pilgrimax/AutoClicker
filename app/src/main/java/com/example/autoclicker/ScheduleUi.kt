@@ -8,7 +8,10 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.NumberPicker
@@ -44,13 +47,33 @@ object ScheduleUi {
         return "启动倒计时 %02d:%02d:%02d".format(hours, minutes, seconds)
     }
 
-    /** 给时/分/秒滚轮设范围、循环滚动和两位补零显示。 */
+    /**
+     * 给时/分/秒滚轮设范围、循环滚动和两位补零显示（1.8.0 紧凑美化）：
+     * 字号收小、选中分隔线改主题绿、禁止点按弹出键盘输入，
+     * 主界面定时卡与录制器定时弹窗共用同一套样式。
+     */
     fun setupPicker(picker: NumberPicker, maxValue: Int, value: Int) {
         picker.minValue = 0
         picker.maxValue = maxValue
         picker.wrapSelectorWheel = true
         picker.setFormatter { "%02d".format(it) }
         picker.value = value.coerceIn(0, maxValue)
+        picker.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            picker.textSize = 16f * picker.resources.displayMetrics.scaledDensity
+        }
+        try {
+            val dividerField = NumberPicker::class.java
+                .getDeclaredField("mSelectionDivider")
+            dividerField.isAccessible = true
+            dividerField.set(picker, ColorDrawable(UiStyle.PRIMARY))
+            val heightField = NumberPicker::class.java
+                .getDeclaredField("mSelectionDividerHeight")
+            heightField.isAccessible = true
+            heightField.setInt(picker, UiStyle.dp(picker.context, 1))
+        } catch (_: Exception) {
+            // 个别 ROM 反射受限时保持系统默认分隔线，不影响选择
+        }
     }
 
     /**
@@ -86,13 +109,13 @@ object ScheduleUi {
             if (hasOwnSchedule) timeInMillis = scheduledAt
         }
 
-        val padding = UiStyle.dp(context, 20)
+        val padding = UiStyle.dp(context, 16)
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(padding, UiStyle.dp(context, 8), padding, 0)
+            setPadding(padding, UiStyle.dp(context, 4), padding, 0)
         }
         val clockText = TextView(context).apply {
-            textSize = 18f
+            textSize = 16f
             gravity = Gravity.CENTER
             setTextColor(UiStyle.TEXT_PRIMARY)
             typeface = android.graphics.Typeface.create(
@@ -102,7 +125,7 @@ object ScheduleUi {
         }
         container.addView(clockText)
         val countdownText = TextView(context).apply {
-            textSize = 16f
+            textSize = 15f
             gravity = Gravity.CENTER
             setTextColor(UiStyle.PRIMARY_DARK)
             typeface = android.graphics.Typeface.create(
@@ -119,7 +142,7 @@ object ScheduleUi {
         if (hasOwnSchedule) {
             container.addView(TextView(context).apply {
                 text = "已设置定时：${formatDateTime(scheduledAt)} 执行「${script.name}」"
-                textSize = 13f
+                textSize = 12f
                 gravity = Gravity.CENTER
                 setTextColor(UiStyle.TEXT_SECONDARY)
             })
@@ -128,9 +151,26 @@ object ScheduleUi {
         val pickerRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = UiStyle.dp(context, 16).toFloat()
+                setColor(0xFFEFF7F1.toInt())
+                setStroke(UiStyle.dp(context, 1), UiStyle.DIVIDER)
+            }
+            setPadding(
+                UiStyle.dp(context, 8), UiStyle.dp(context, 6),
+                UiStyle.dp(context, 8), UiStyle.dp(context, 6)
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = UiStyle.dp(context, 8) }
         }
         fun pickerColumn(label: String, maxValue: Int, value: Int): NumberPicker {
-            val picker = NumberPicker(context)
+            val picker = NumberPicker(context).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    UiStyle.dp(context, 64), UiStyle.dp(context, 96)
+                )
+            }
             setupPicker(picker, maxValue, value)
             val column = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
@@ -143,7 +183,7 @@ object ScheduleUi {
                 addView(picker)
                 addView(TextView(context).apply {
                     text = label
-                    textSize = 13f
+                    textSize = 12f
                     gravity = Gravity.CENTER
                     setTextColor(UiStyle.TEXT_SECONDARY)
                 })
@@ -157,14 +197,65 @@ object ScheduleUi {
         val minutePicker = pickerColumn(
             "分", 59, initial.get(Calendar.MINUTE)
         )
+        // 时/分、 分/秒之间加冒号分隔（与主界面定时卡一致）
+        fun colonView() = TextView(context).apply {
+            text = ":"
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setTextColor(UiStyle.PRIMARY_DARK)
+            typeface = android.graphics.Typeface.create(
+                "sans-serif-medium",
+                android.graphics.Typeface.NORMAL
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, UiStyle.dp(context, 96)
+            )
+        }
+        pickerRow.addView(colonView(), 1)
         val secondPicker = pickerColumn(
             "秒", 59, initial.get(Calendar.SECOND)
         )
+        pickerRow.addView(colonView(), 3)
         container.addView(pickerRow)
+        val previewText = TextView(context).apply {
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(UiStyle.PRIMARY_DARK)
+            typeface = android.graphics.Typeface.create(
+                "sans-serif-medium",
+                android.graphics.Typeface.NORMAL
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = UiStyle.dp(context, 8) }
+        }
+        fun refreshPreview() {
+            val target = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, hourPicker.value)
+                set(Calendar.MINUTE, minutePicker.value)
+                set(Calendar.SECOND, secondPicker.value)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val dayLabel = if (target.timeInMillis > System.currentTimeMillis()) {
+                "今天"
+            } else {
+                "明天"
+            }
+            previewText.text = "将设置为 $dayLabel " +
+                "%02d:%02d:%02d".format(
+                    hourPicker.value, minutePicker.value, secondPicker.value
+                )
+        }
+        listOf(hourPicker, minutePicker, secondPicker).forEach { picker ->
+            picker.setOnValueChangedListener { _, _, _ -> refreshPreview() }
+        }
+        refreshPreview()
+        container.addView(previewText)
         container.addView(TextView(context).apply {
             text = "到点自动执行该脚本；今天该时刻已过则顺延到明天。" +
                 "定时执行需要亮屏解锁。"
-            textSize = 13f
+            textSize = 12f
             setTextColor(UiStyle.TEXT_SECONDARY)
         })
 

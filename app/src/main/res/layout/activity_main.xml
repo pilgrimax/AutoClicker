@@ -84,41 +84,48 @@
                 <TextView android:id="@+id/schedule_countdown" android:layout_width="match_parent"
                     android:layout_height="wrap_content" android:layout_marginTop="8dp"
                     android:fontFamily="sans-serif-medium" android:gravity="center"
-                    android:textColor="@color/primary_dark" android:textSize="22sp"
+                    android:textColor="@color/primary_dark" android:textSize="20sp"
                     android:visibility="gone" />
 
                 <TextView style="@style/TextAppearance.AutoClicker.Secondary" android:layout_width="match_parent"
                     android:layout_height="wrap_content" android:layout_marginTop="10dp"
                     android:layout_marginHorizontal="4dp" android:text="选择要定时执行的任务" />
                 <Spinner android:id="@+id/script_spinner" android:layout_width="match_parent"
-                    android:layout_height="50dp" android:layout_marginTop="4dp"
+                    android:layout_height="44dp" android:layout_marginTop="4dp"
                     android:background="@drawable/input_bg" android:paddingHorizontal="12dp" />
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp" android:gravity="center" android:orientation="horizontal">
+                    android:layout_marginTop="8dp" android:background="@drawable/schedule_picker_bg"
+                    android:gravity="center" android:orientation="horizontal" android:paddingVertical="6dp">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
                         android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
-                        <NumberPicker android:id="@+id/hour_picker" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+                        <NumberPicker android:id="@+id/hour_picker" android:layout_width="64dp" android:layout_height="96dp" />
                         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                            android:text="时" android:textColor="@color/text_secondary" android:textSize="13sp" />
+                            android:text="时" android:textColor="@color/text_secondary" android:textSize="12sp" />
                     </LinearLayout>
+                    <TextView android:layout_width="wrap_content" android:layout_height="96dp"
+                        android:fontFamily="sans-serif-medium" android:gravity="center"
+                        android:text=":" android:textColor="@color/primary_dark" android:textSize="18sp" />
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
                         android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
-                        <NumberPicker android:id="@+id/minute_picker" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+                        <NumberPicker android:id="@+id/minute_picker" android:layout_width="64dp" android:layout_height="96dp" />
                         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                            android:text="分" android:textColor="@color/text_secondary" android:textSize="13sp" />
+                            android:text="分" android:textColor="@color/text_secondary" android:textSize="12sp" />
                     </LinearLayout>
+                    <TextView android:layout_width="wrap_content" android:layout_height="96dp"
+                        android:fontFamily="sans-serif-medium" android:gravity="center"
+                        android:text=":" android:textColor="@color/primary_dark" android:textSize="18sp" />
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
                         android:layout_weight="1" android:gravity="center_horizontal" android:orientation="vertical">
-                        <NumberPicker android:id="@+id/second_picker" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+                        <NumberPicker android:id="@+id/second_picker" android:layout_width="64dp" android:layout_height="96dp" />
                         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                            android:text="秒" android:textColor="@color/text_secondary" android:textSize="13sp" />
+                            android:text="秒" android:textColor="@color/text_secondary" android:textSize="12sp" />
                     </LinearLayout>
                 </LinearLayout>
                 <TextView android:id="@+id/schedule_status" style="@style/TextAppearance.AutoClicker.Secondary"
                     android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:layout_marginTop="6dp" android:layout_marginHorizontal="4dp"
-                    android:text="未设置定时；今天该时刻已过则顺延到明天，定时执行需要亮屏解锁。" /><Button android:id="@+id/schedule_button" android:layout_width="match_parent" android:layout_height="50dp"
-                android:layout_marginTop="8dp" android:background="@drawable/btn_tint" android:text="设置定时开始" android:textColor="@color/primary_dark" /><Button android:id="@+id/cancel_schedule_button" android:layout_width="match_parent" android:layout_height="50dp"
+                    android:text="未设置定时；今天该时刻已过则顺延到明天，定时执行需要亮屏解锁。" /><Button android:id="@+id/schedule_button" android:layout_width="match_parent" android:layout_height="46dp"
+                android:layout_marginTop="8dp" android:background="@drawable/btn_tint" android:text="设置定时开始" android:textColor="@color/primary_dark" /><Button android:id="@+id/cancel_schedule_button" android:layout_width="match_parent" android:layout_height="46dp"
                 android:layout_marginTop="8dp" android:background="@drawable/btn_outline_danger" android:text="取消定时" android:textColor="@color/danger" />
             </LinearLayout>
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
