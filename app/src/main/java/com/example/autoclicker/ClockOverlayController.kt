@@ -79,7 +79,7 @@ object ClockOverlayController {
             text = ScheduleUi.formatClock(System.currentTimeMillis())
             textSize = 18f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setTextColor(UiStyle.TEXT_PRIMARY)
+            setTextColor(Prefs.getThemeColor(app))
             gravity = Gravity.CENTER
             setPadding(dp(app, 14), dp(app, 8), dp(app, 14), dp(app, 8))
             setBackgroundResource(R.drawable.overlay_panel_bg)
@@ -117,6 +117,11 @@ object ClockOverlayController {
         } catch (_: Exception) {
             false
         }
+    }
+
+    /** 皮肤切换时即时更新时钟文字颜色。 */
+    fun applyTheme(context: Context) {
+        clockView?.setTextColor(Prefs.getThemeColor(context))
     }
 
     /** 移除时钟浮窗并停止刷新（不改持久化开关）。 */

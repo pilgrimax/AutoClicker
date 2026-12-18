@@ -2,6 +2,7 @@ package com.example.autoclicker
 
 import android.content.Context
 import android.widget.ImageButton
+import android.widget.LinearLayout
 
 /**
  * 1.5 界面统一：悬浮层与应用内共用同一套配色和矢量图标。
@@ -38,10 +39,14 @@ object UiStyle {
         setColorFilter(tint)
         contentDescription = desc
         setBackgroundResource(R.drawable.icon_btn_bg)
-        scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+        // 显式定宽高 + FIT_CENTER 缩放图标：只设 minimumWidth 时实际大小由
+        // 24dp 图标+内边距决定，小/正常/大三档几乎没区别（1.7.7 修复）
+        scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
         val pad = dp(context, iconPaddingDp)
         setPadding(pad, pad, pad, pad)
-        minimumWidth = dp(context, sizeDp)
-        minimumHeight = dp(context, sizeDp)
+        val sizePx = dp(context, sizeDp)
+        layoutParams = LinearLayout.LayoutParams(sizePx, sizePx)
+        minimumWidth = sizePx
+        minimumHeight = sizePx
     }
 }

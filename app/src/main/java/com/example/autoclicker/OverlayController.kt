@@ -208,6 +208,8 @@ object OverlayController {
 
         val play = toolButton(R.drawable.ic_play, "开始/暂停")
         val add = toolButton(R.drawable.ic_plus, "添加功能（点击/滑动/双击/长按/按键）")
+        // 皮肤主题色同时作用于加号按钮，切换皮肤一眼可见
+        add.setColorFilter(Prefs.getThemeColor(app))
         val remove = toolButton(R.drawable.ic_minus, "删除点位")
         val gear = toolButton(R.drawable.ic_settings, "设置")
         val hide = toolButton(R.drawable.ic_eye, "显示/隐藏标记")
@@ -242,6 +244,37 @@ object OverlayController {
             true
         } catch (_: Exception) {
             false
+        }
+    }
+
+    /**
+     * 自定义 UI 改动即时生效（1.7.7）：工具条已显示时原地重建
+     * （保留拖动位置），控件大小/准星大小/皮肤立刻可见，不用重启连点器。
+     */
+    fun applyCustomUi(context: Context) {
+        if (toolbarView == null) {
+            refreshMarkers(context)
+            return
+        }
+        val oldX = toolbarParams?.x
+        val oldY = toolbarParams?.y
+        try {
+            windowManager?.removeView(toolbarView)
+        } catch (_: Exception) {
+        }
+        toolbarView = null
+        toolbarParams = null
+        playButton = null
+        hideButton = null
+        if (showToolbar(context) && oldX != null && oldY != null) {
+            toolbarParams?.let { params ->
+                params.x = oldX
+                params.y = oldY
+                try {
+                    windowManager?.updateViewLayout(toolbarView, params)
+                } catch (_: Exception) {
+                }
+            }
         }
     }
 
@@ -581,6 +614,12 @@ object OverlayController {
             textAlign = Paint.Align.CENTER
             textSize = 12f * context.resources.displayMetrics.density
             isFakeBoldText = true
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            // 编号字号随准星大小缩放，小/大档区别更明显
+            textPaint.textSize = minOf(w, h) * 0.27f
         }
 
         override fun onDraw(canvas: Canvas) {

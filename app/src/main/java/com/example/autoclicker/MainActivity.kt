@@ -256,15 +256,31 @@ class MainActivity : Activity() {
             }
             return row
         }
+        // 改动即时生效：已显示的工具条原地重建；没显示则自动打开预览，
+        // 不用再重启连点器才看得到效果（1.7.7 修复「自定义 UI 没用」）
+        fun applyCustomUiNow(message: String) {
+            if (OverlayController.isToolbarShowing) {
+                OverlayController.applyCustomUi(this)
+            } else if (OverlayController.canDrawOverlays(this)) {
+                OverlayController.showToolbar(this)
+                updateLaunchButton(OverlayController.isToolbarShowing)
+            }
+            ClockOverlayController.applyTheme(this)
+            toast(message)
+        }
+        layout.addView(TextView(this).apply {
+            text = "改动即时生效，悬浮工具条会自动打开方便预览效果。"
+            textSize = 12f; setPadding(0, 8, 0, 0)
+        })
         layout.addView(label("悬浮控件按钮大小"))
         layout.addView(choiceRow(Prefs.getControlSize(this), listOf("小", "正常", "大")) {
             Prefs.saveControlSize(this, it)
-            toast("控件大小已改，重新启动连点器后生效")
+            applyCustomUiNow("控件大小已生效")
         })
         layout.addView(label("点击准星大小"))
         layout.addView(choiceRow(Prefs.getMarkerSize(this), listOf("小", "正常", "大")) {
             Prefs.saveMarkerSize(this, it)
-            if (OverlayController.isToolbarShowing) OverlayController.refreshMarkers(this)
+            applyCustomUiNow("准星大小已生效")
         })
         layout.addView(label("皮肤（主题色）"))
         val themes = listOf(
@@ -278,10 +294,7 @@ class MainActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 setOnClickListener {
                     Prefs.saveThemeColor(this@MainActivity, color)
-                    if (OverlayController.isToolbarShowing) {
-                        OverlayController.refreshMarkers(this@MainActivity)
-                    }
-                    toast("皮肤已切换为$name")
+                    applyCustomUiNow("皮肤已切换为$name")
                 }
             })
         }

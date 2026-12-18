@@ -235,7 +235,11 @@ object RecorderController {
             iconRes: Int,
             desc: String,
             tint: Int = UiStyle.ICON_TINT
-        ): ImageButton = UiStyle.iconButton(app, iconRes, desc, tint, sizeDp = 36, iconPaddingDp = 9)
+        ): ImageButton {
+            // 录制窗图标大小跟随自定义 UI 控件大小（小30/正常36/大44）
+            val size = when (Prefs.getControlSize(app)) { 0 -> 30; 2 -> 44; else -> 36 }
+            return UiStyle.iconButton(app, iconRes, desc, tint, sizeDp = size, iconPaddingDp = size / 4)
+        }
 
         val title = TextView(app).apply {
             textSize = 14f
