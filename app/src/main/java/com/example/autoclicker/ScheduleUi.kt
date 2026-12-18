@@ -48,8 +48,10 @@ object ScheduleUi {
     }
 
     /**
-     * 给时/分/秒滚轮设范围、循环滚动和两位补零显示（1.8.0 紧凑美化）：
-     * 字号收小、选中分隔线改主题绿、禁止点按弹出键盘输入，
+     * 给时/分/秒滚轮设范围、循环滚动和两位补零显示（1.8.1 重做）：
+     * 去掉系统默认的长分隔线（改透明、高度 0），选中行改由滚轮
+     * 背后的圆角高亮框标示（见主界面布局与弹窗 pickerColumn）；
+     * 字号放大、滚轮加高拉开上下数字间距，禁止点按弹出键盘输入。
      * 主界面定时卡与录制器定时弹窗共用同一套样式。
      */
     fun setupPicker(picker: NumberPicker, maxValue: Int, value: Int) {
@@ -60,17 +62,22 @@ object ScheduleUi {
         picker.value = value.coerceIn(0, maxValue)
         picker.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            picker.textSize = 16f * picker.resources.displayMetrics.scaledDensity
+            picker.textSize = 20f * picker.resources.displayMetrics.scaledDensity
+            picker.textColor = UiStyle.TEXT_PRIMARY
+            picker.selectionDividerHeight = 0
         }
         try {
             val dividerField = NumberPicker::class.java
                 .getDeclaredField("mSelectionDivider")
             dividerField.isAccessible = true
-            dividerField.set(picker, ColorDrawable(UiStyle.PRIMARY))
+            dividerField.set(
+                picker,
+                ColorDrawable(android.graphics.Color.TRANSPARENT)
+            )
             val heightField = NumberPicker::class.java
                 .getDeclaredField("mSelectionDividerHeight")
             heightField.isAccessible = true
-            heightField.setInt(picker, UiStyle.dp(picker.context, 1))
+            heightField.setInt(picker, 0)
         } catch (_: Exception) {
             // 个别 ROM 反射受限时保持系统默认分隔线，不影响选择
         }
@@ -148,30 +155,42 @@ object ScheduleUi {
             })
         }
 
+        // 1.8.1：去掉大片浅绿底，选中行只留圆角高亮框（与主界面一致）
         val pickerRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                cornerRadius = UiStyle.dp(context, 16).toFloat()
-                setColor(0xFFEFF7F1.toInt())
-                setStroke(UiStyle.dp(context, 1), UiStyle.DIVIDER)
-            }
-            setPadding(
-                UiStyle.dp(context, 8), UiStyle.dp(context, 6),
-                UiStyle.dp(context, 8), UiStyle.dp(context, 6)
-            )
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = UiStyle.dp(context, 8) }
+            ).apply { topMargin = UiStyle.dp(context, 4) }
         }
         fun pickerColumn(label: String, maxValue: Int, value: Int): NumberPicker {
             val picker = NumberPicker(context).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    UiStyle.dp(context, 64), UiStyle.dp(context, 96)
+                layoutParams = android.widget.FrameLayout.LayoutParams(
+                    UiStyle.dp(context, 72), UiStyle.dp(context, 120),
+                    Gravity.CENTER
                 )
             }
             setupPicker(picker, maxValue, value)
+            val wheel = android.widget.FrameLayout(context).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    UiStyle.dp(context, 84), UiStyle.dp(context, 120)
+                )
+                // 选中行高亮框：居中圆角浅绿底，数字滚过其上
+                addView(android.view.View(context).apply {
+                    background = GradientDrawable().apply {
+                        cornerRadius = UiStyle.dp(context, 12).toFloat()
+                        setColor(0xFFE7F5EC.toInt())
+                        setStroke(UiStyle.dp(context, 1), 0xFFBFE3CC.toInt())
+                    }
+                    layoutParams = android.widget.FrameLayout.LayoutParams(
+                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                        UiStyle.dp(context, 44),
+                        Gravity.CENTER
+                    )
+                })
+                addView(picker)
+            }
             val column = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
@@ -180,12 +199,16 @@ object ScheduleUi {
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     1f
                 )
-                addView(picker)
+                addView(wheel)
                 addView(TextView(context).apply {
                     text = label
                     textSize = 12f
                     gravity = Gravity.CENTER
                     setTextColor(UiStyle.TEXT_SECONDARY)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = UiStyle.dp(context, 2) }
                 })
             }
             pickerRow.addView(column)
@@ -200,15 +223,15 @@ object ScheduleUi {
         // 时/分、 分/秒之间加冒号分隔（与主界面定时卡一致）
         fun colonView() = TextView(context).apply {
             text = ":"
-            textSize = 18f
+            textSize = 20f
             gravity = Gravity.CENTER
-            setTextColor(UiStyle.PRIMARY_DARK)
+            setTextColor(UiStyle.TEXT_SECONDARY)
             typeface = android.graphics.Typeface.create(
                 "sans-serif-medium",
                 android.graphics.Typeface.NORMAL
             )
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, UiStyle.dp(context, 96)
+                LinearLayout.LayoutParams.WRAP_CONTENT, UiStyle.dp(context, 120)
             )
         }
         pickerRow.addView(colonView(), 1)

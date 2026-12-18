@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 1.8.1：时/分/秒滚轮选中行的圆角高亮框（不再作整行底色） -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <corners android:radius="16dp" />
-    <solid android:color="#EFF7F1" />
-    <stroke android:width="1dp" android:color="@color/divider" />
+    <corners android:radius="12dp" />
+    <solid android:color="@color/primary_tint" />
+    <stroke android:width="1dp" android:color="#BFE3CC" />
 </shape>
