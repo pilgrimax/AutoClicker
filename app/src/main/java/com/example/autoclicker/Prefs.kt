@@ -78,6 +78,8 @@ object Prefs {
     private const val KEY_STEPS = "steps"
     private const val KEY_SCHEDULED_AT = "scheduled_at"
     private const val KEY_SCHEDULED_SCRIPT_ID = "scheduled_script_id"
+    // 定时连点器要用的存档名（1.7.9 新增，空 = 当前配置）
+    private const val KEY_SCHEDULED_PROFILE = "scheduled_profile_name"
     // 连点器点位准星显示开关（沿用旧键名，升级不丢已有设置）
     private const val KEY_SHOW_MARKERS = "show_markers"
     // 录制器点位/手势标记显示开关（1.7.3 新增，默认显示）
@@ -305,8 +307,17 @@ object Prefs {
         prefs(context).edit()
             .remove(KEY_SCHEDULED_AT)
             .remove(KEY_SCHEDULED_SCRIPT_ID)
+            .remove(KEY_SCHEDULED_PROFILE)
             .apply()
     }
+
+    /** 定时连点器要执行的存档名；空表示用当前配置（1.7.9 新增）。 */
+    fun saveScheduledProfileName(context: Context, name: String) {
+        prefs(context).edit().putString(KEY_SCHEDULED_PROFILE, name).apply()
+    }
+
+    fun getScheduledProfileName(context: Context): String =
+        prefs(context).getString(KEY_SCHEDULED_PROFILE, "") ?: ""
 
     /**
      * 定时任务要执行的录制脚本 id；0 表示执行点击器预设步骤。

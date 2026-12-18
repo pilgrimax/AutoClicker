@@ -19,38 +19,56 @@ class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_RUN) return
 
-        // 先读脚本 id 再清除。scriptId = 0 执行连点器点位，
-        // 非 0 执行对应录制器脚本。
+        // 先读脚本 id / 存档名再清除。scriptId = 0 执行连点器
+        // （存档名非空用该存档配置），非 0 执行对应录制器脚本。
         val scriptId = Prefs.getScheduledScriptId(context)
+        val profileName = Prefs.getScheduledProfileName(context)
         Prefs.clearScheduledAt(context)
         val service = AutoClickAccessibilityService.instance
         if (scriptId != 0L) {
             runScheduledScript(context, service, scriptId)
             return
         }
-        runScheduledClicker(context, service)
+        runScheduledClicker(context, service, profileName)
     }
 
     private fun runScheduledClicker(
         context: Context,
-        service: AutoClickAccessibilityService?
+        service: AutoClickAccessibilityService?,
+        profileName: String
     ) {
-        val config = Prefs.loadConfig(context)
+        // 选了存档就用存档的点位/参数（1.7.9），没选才用当前配置
+        val profile = if (profileName.isBlank()) {
+            null
+        } else {
+            Prefs.loadProfiles(context).firstOrNull { it.name == profileName }
+        }
+        val config = profile?.config ?: Prefs.loadConfig(context)
+        val sourceLabel = if (profileName.isBlank()) {
+            "连点器"
+        } else {
+            "连点器存档「$profileName」"
+        }
         when {
             service == null -> showNotification(
                 context,
                 "辅助功能服务未运行",
                 "请先开启本应用的辅助功能服务，定时连点器才能执行。"
             )
+            profileName.isNotBlank() && profile == null -> showNotification(
+                context,
+                "定时存档不存在",
+                "定时任务要执行的存档「$profileName」已被删除，请重新设置定时。"
+            )
             config.steps.isEmpty() -> showNotification(
                 context,
                 "连点器没有点位",
-                "定时任务要执行的连点器还没有点位，请先添加点位。"
+                "定时任务要执行的$sourceLabel 还没有点位，请先添加点位。"
             )
             config.steps.none { it.enabled } -> showNotification(
                 context,
                 "连点器点位全部已隐藏",
-                "定时任务要执行的连点器点位都已隐藏，请长按准星恢复显示。"
+                "定时任务要执行的$sourceLabel 点位都已隐藏，请长按准星恢复显示。"
             )
             else -> {
                 val powerManager =
@@ -60,6 +78,11 @@ class AlarmReceiver : BroadcastReceiver() {
                     "AutoClicker:alarm"
                 )
                 wakeLock.acquire(10_000L)
+                // 用存档执行时先把存档载入当前配置，工具条准星才和
+                // 实际执行的点位一致
+                if (profile != null) {
+                    Prefs.saveConfig(context, config)
+                }
                 // 定时启动也要弹出悬浮工具条，否则没法停止（1.7.8）
                 OverlayController.showToolbar(context)
                 service.startTask(config)

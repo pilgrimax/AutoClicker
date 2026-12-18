@@ -12,8 +12,11 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.InputType
+import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -35,6 +38,19 @@ class MainActivity : Activity() {
     private lateinit var binding: ActivityMainBinding
     // 定时卡可选的录制器脚本（与 script_spinner 顺序一致）
     private val scheduleScripts = mutableListOf<RecordScript>()
+    // 定时卡可选的连点器存档（排在当前配置之后、录制器脚本之前）
+    private val scheduleProfiles = mutableListOf<Profile>()
+    // 定时启动倒计时每 200ms 刷新（精确到秒，取消/到点后停）
+    private val countdownHandler = Handler(Looper.getMainLooper())
+    private val countdownRunnable = object : Runnable {
+        override fun run() {
+            if (updateCountdownText()) {
+                countdownHandler.postDelayed(this, 200L)
+            } else {
+                updateScheduleStatus()
+            }
+        }
+    }
     private val log = StringBuilder()
     // 程序化同步时钟浮窗开关状态时抑制监听，避免误触发跳转/提示
     private var suppressClockSwitch = false
@@ -80,30 +96,52 @@ class MainActivity : Activity() {
         ClockOverlayController.sync(this)
     }
 
-    /** 定时卡下拉：第一项连点器，其后全部录制器脚本，默认选已定时的那个。 */
+    /**
+     * 定时卡下拉：连点器当前配置、全部连点器存档、全部录制器脚本，
+     * 默认选已定时的那个。选存档时到点用存档的点位/参数执行（1.7.9）。
+     */
     private fun reloadScheduleScripts() {
         scheduleScripts.clear()
         scheduleScripts.addAll(ScriptStore.loadScripts(this))
-        val clickerStepList = Prefs.loadConfig(this).steps
-        val hiddenSteps = clickerStepList.count { !it.enabled }
-        val clickerLabel = "连点器（${clickerStepList.size} 个点位" +
-            (if (hiddenSteps > 0) "，$hiddenSteps 个隐藏" else "") + "）"
-        val names = listOf(clickerLabel) +
-            scheduleScripts.map { "录制器：${it.name}（${it.actions.size} 个动作）" }
+        scheduleProfiles.clear()
+        scheduleProfiles.addAll(Prefs.loadProfiles(this))
+        fun clickerLabel(prefix: String, steps: List<ClickStep>): String {
+            val hidden = steps.count { !it.enabled }
+            return "$prefix（${steps.size} 个点位" +
+                (if (hidden > 0) "，$hidden 个隐藏" else "") + "）"
+        }
+        val names = listOf(
+            clickerLabel("连点器（当前配置）", Prefs.loadConfig(this).steps)
+        ) + scheduleProfiles.map {
+            clickerLabel("连点器存档：${it.name}", it.config.steps)
+        } + scheduleScripts.map {
+            "录制器：${it.name}（${it.actions.size} 个动作）"
+        }
         binding.scriptSpinner.adapter = ArrayAdapter(
             this,
             android.R.layout.simple_spinner_dropdown_item,
             names
         )
         val scheduledId = Prefs.getScheduledScriptId(this)
-        val index = if (scheduledId == 0L) {
-            0
-        } else {
-            scheduleScripts.indexOfFirst { it.id == scheduledId } + 1
+        val scheduledProfile = Prefs.getScheduledProfileName(this)
+        val index = when {
+            scheduledId != 0L -> {
+                val scriptIndex =
+                    scheduleScripts.indexOfFirst { it.id == scheduledId }
+                if (scriptIndex >= 0) {
+                    1 + scheduleProfiles.size + scriptIndex
+                } else {
+                    0
+                }
+            }
+            scheduledProfile.isNotBlank() -> {
+                val profileIndex =
+                    scheduleProfiles.indexOfFirst { it.name == scheduledProfile }
+                if (profileIndex >= 0) 1 + profileIndex else 0
+            }
+            else -> 0
         }
-        if (index > 0) {
-            binding.scriptSpinner.setSelection(index)
-        }
+        binding.scriptSpinner.setSelection(index)
     }
 
     /** 时/分/秒滚轮初始化：默认当前时刻，已有定时则显示定时时刻。 */
@@ -451,6 +489,7 @@ class MainActivity : Activity() {
                     profiles.add(Profile(name, Prefs.loadConfig(this)))
                 }
                 Prefs.saveProfiles(this, profiles)
+                reloadScheduleScripts()
                 toast("已保存存档「$name」")
                 appendStatus("已保存连点器存档「$name」")
             }
@@ -464,6 +503,7 @@ class MainActivity : Activity() {
                 }
                 profiles.add(Profile(name, Prefs.loadConfig(this)))
                 Prefs.saveProfiles(this, profiles)
+                reloadScheduleScripts()
                 toast("已另存为「$name」")
                 appendStatus("已另存连点器存档「$name」")
             }
@@ -491,6 +531,7 @@ class MainActivity : Activity() {
                         .setPositiveButton("删除") { _, _ ->
                             profiles.removeAt(index)
                             Prefs.saveProfiles(this@MainActivity, profiles)
+                            reloadScheduleScripts()
                             dialog.dismiss()
                             showArchives()
                         }
@@ -938,23 +979,36 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             return
         }
-        // 下拉第一项是连点器（scriptId = 0），其后是录制器脚本
+        // 下拉顺序：连点器当前配置、连点器存档、录制器脚本。
+        // 选存档时到点用存档的点位/参数执行（1.7.9）。
         val position = binding.scriptSpinner.selectedItemPosition
-        val script = if (position <= 0) {
-            null
+        val profile = if (position in 1..scheduleProfiles.size) {
+            scheduleProfiles.getOrNull(position - 1)
         } else {
-            scheduleScripts.getOrNull(position - 1)
+            null
         }
-        if (position > 0 && script == null) {
+        val scriptPosition = position - 1 - scheduleProfiles.size
+        val script = if (scriptPosition >= 0) {
+            scheduleScripts.getOrNull(scriptPosition)
+        } else {
+            null
+        }
+        if (position > scheduleProfiles.size && script == null) {
             toast("脚本不存在，请重新选择")
             return
         }
-        if (script == null && Prefs.loadConfig(this).steps.isEmpty()) {
-            toast("连点器还没有点位，先添加点位")
+        val clickerConfig = profile?.config ?: Prefs.loadConfig(this)
+        val clickerLabel = if (profile != null) {
+            "连点器存档「${profile.name}」"
+        } else {
+            "连点器"
+        }
+        if (script == null && clickerConfig.steps.isEmpty()) {
+            toast("$clickerLabel 还没有点位，先添加点位")
             return
         }
-        if (script == null && Prefs.loadConfig(this).steps.none { it.enabled }) {
-            toast("连点器点位全部已隐藏，长按准星恢复显示后再设定时")
+        if (script == null && clickerConfig.steps.none { it.enabled }) {
+            toast("$clickerLabel 点位全部已隐藏，恢复显示后再设定时")
             return
         }
         if (script != null && script.actions.isEmpty()) {
@@ -983,8 +1037,14 @@ class MainActivity : Activity() {
             binding.minutePicker.value,
             binding.secondPicker.value
         )
-        val taskName = script?.name ?: "连点器"
-        if (AlarmScheduler.scheduleAt(this, time, script?.id ?: 0L)) {
+        val taskName = script?.name ?: clickerLabel
+        if (AlarmScheduler.scheduleAt(
+                this,
+                time,
+                script?.id ?: 0L,
+                profile?.name ?: ""
+            )
+        ) {
             appendStatus("已设置定时开始：${formatTime(time)} 执行「$taskName」")
             toast("定时任务已设置")
             updateScheduleStatus()
@@ -1067,6 +1127,7 @@ class MainActivity : Activity() {
     private fun updateScheduleStatus() {
         val scheduledAt = Prefs.getScheduledAt(this)
         val scriptId = Prefs.getScheduledScriptId(this)
+        val profileName = Prefs.getScheduledProfileName(this)
         binding.scheduleStatus.text = when {
             scheduledAt > System.currentTimeMillis() && scriptId != 0L -> {
                 val name = scheduleScripts.firstOrNull { it.id == scriptId }?.name
@@ -1075,12 +1136,38 @@ class MainActivity : Activity() {
                 "已设置定时：${formatTime(scheduledAt)} 执行「$name」" +
                     "（同一时刻只保留一个定时）"
             }
+            scheduledAt > System.currentTimeMillis() && profileName.isNotBlank() ->
+                "已设置定时：${formatTime(scheduledAt)} " +
+                    "执行「连点器存档：$profileName」" +
+                    "（同一时刻只保留一个定时）"
             scheduledAt > System.currentTimeMillis() ->
                 "已设置定时：${formatTime(scheduledAt)} 执行「连点器」" +
                     "（同一时刻只保留一个定时）"
             else ->
                 "未设置定时；今天该时刻已过则顺延到明天，定时执行需要亮屏解锁。"
         }
+        // 定时卡顶部启动倒计时（1.7.9）：有定时显示并每秒刷新，
+        // 取消定时/到点后消失
+        countdownHandler.removeCallbacks(countdownRunnable)
+        if (scheduledAt > System.currentTimeMillis()) {
+            binding.scheduleCountdown.visibility = View.VISIBLE
+            updateCountdownText()
+            countdownHandler.postDelayed(countdownRunnable, 200L)
+        } else {
+            binding.scheduleCountdown.visibility = View.GONE
+        }
+    }
+
+    /** 刷新倒计时文本；返回 false 表示已到点/无定时。 */
+    private fun updateCountdownText(): Boolean {
+        val remaining = Prefs.getScheduledAt(this) - System.currentTimeMillis()
+        if (remaining <= 0L) {
+            binding.scheduleCountdown.visibility = View.GONE
+            return false
+        }
+        binding.scheduleCountdown.visibility = View.VISIBLE
+        binding.scheduleCountdown.text = ScheduleUi.formatCountdown(remaining)
+        return true
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -1156,8 +1243,15 @@ class MainActivity : Activity() {
         reloadFromPrefs()
     }
 
+    override fun onPause() {
+        super.onPause()
+        // 页面不在前台时停刷倒计时，onResume 的刷新会重新启动
+        countdownHandler.removeCallbacks(countdownRunnable)
+    }
+
 
     override fun onDestroy() {
+        countdownHandler.removeCallbacks(countdownRunnable)
         if (receiverRegistered) {
             unregisterReceiver(statusReceiver)
             receiverRegistered = false

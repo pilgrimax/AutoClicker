@@ -16,10 +16,16 @@ object AlarmScheduler {
     }
 
     /**
-     * 设置单次定时：scriptId = 0 执行连点器点位，
-     * 非 0 执行对应录制器脚本。同一时刻只保留一个定时任务。
+     * 设置单次定时：scriptId = 0 执行连点器（profileName 非空时用该
+     * 存档的点位/参数，空用当前配置），非 0 执行对应录制器脚本。
+     * 同一时刻只保留一个定时任务。
      */
-    fun scheduleAt(context: Context, time: Long, scriptId: Long = 0L): Boolean {
+    fun scheduleAt(
+        context: Context,
+        time: Long,
+        scriptId: Long = 0L,
+        profileName: String = ""
+    ): Boolean {
         if (!canScheduleExact(context)) return false
 
         val alarmManager = context.getSystemService(AlarmManager::class.java)
@@ -40,6 +46,10 @@ object AlarmScheduler {
         )
         Prefs.saveScheduledAt(context, time)
         Prefs.saveScheduledScriptId(context, scriptId)
+        Prefs.saveScheduledProfileName(
+            context,
+            if (scriptId == 0L) profileName else ""
+        )
         return true
     }
 

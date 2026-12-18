@@ -35,6 +35,15 @@ object ScheduleUi {
     fun formatClock(time: Long): String =
         SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(time))
 
+    /** 启动倒计时文本（1.7.9）：剩余时间精确到秒，向上取整到触发时刻。 */
+    fun formatCountdown(remainingMs: Long): String {
+        val totalSeconds = ((remainingMs + 999L) / 1000L).coerceAtLeast(0L)
+        val hours = totalSeconds / 3600L
+        val minutes = (totalSeconds % 3600L) / 60L
+        val seconds = totalSeconds % 60L
+        return "启动倒计时 %02d:%02d:%02d".format(hours, minutes, seconds)
+    }
+
     /** 给时/分/秒滚轮设范围、循环滚动和两位补零显示。 */
     fun setupPicker(picker: NumberPicker, maxValue: Int, value: Int) {
         picker.minValue = 0
@@ -92,6 +101,21 @@ object ScheduleUi {
             )
         }
         container.addView(clockText)
+        val countdownText = TextView(context).apply {
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(UiStyle.PRIMARY_DARK)
+            typeface = android.graphics.Typeface.create(
+                "sans-serif-medium",
+                android.graphics.Typeface.NORMAL
+            )
+            visibility = if (hasOwnSchedule) {
+                android.view.View.VISIBLE
+            } else {
+                android.view.View.GONE
+            }
+        }
+        container.addView(countdownText)
         if (hasOwnSchedule) {
             container.addView(TextView(context).apply {
                 text = "已设置定时：${formatDateTime(scheduledAt)} 执行「${script.name}」"
@@ -147,7 +171,16 @@ object ScheduleUi {
         val handler = Handler(Looper.getMainLooper())
         val clockRunnable = object : Runnable {
             override fun run() {
-                clockText.text = "当前时间 ${formatClock(System.currentTimeMillis())}"
+                val now = System.currentTimeMillis()
+                clockText.text = "当前时间 ${formatClock(now)}"
+                if (hasOwnSchedule) {
+                    val remaining = scheduledAt - now
+                    if (remaining > 0L) {
+                        countdownText.text = formatCountdown(remaining)
+                    } else {
+                        countdownText.visibility = android.view.View.GONE
+                    }
+                }
                 handler.postDelayed(this, 200L)
             }
         }
