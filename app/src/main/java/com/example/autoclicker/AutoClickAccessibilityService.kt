@@ -2,7 +2,13 @@ package com.example.autoclicker
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.telephony.PhoneStateListener
+import android.telephony.TelephonyCallback
+import android.telephony.TelephonyManager
 import android.graphics.Path
 import android.os.Handler
 import android.os.Looper
@@ -53,12 +59,81 @@ class AutoClickAccessibilityService : AccessibilityService() {
     // 正在执行停止后的返回阶段，此时再点停止为强制停止
     private var returningToStart = false
 
+    // 来电自动停止监听（1.7.6）：无 READ_PHONE_STATE 权限时不注册、不崩溃
+    private var phoneCallback: TelephonyCallback? = null
+    @Suppress("DEPRECATION")
+    private var phoneListener: PhoneStateListener? = null
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        registerCallListener()
         // 进程重启/开机后服务重连时，按开关恢复当前时间浮窗
         ClockOverlayController.sync(this)
         sendStatus("辅助功能服务已连接")
+    }
+
+    private fun onCallStateChanged(state: Int) {
+        if (state == TelephonyManager.CALL_STATE_RINGING ||
+            state == TelephonyManager.CALL_STATE_OFFHOOK
+        ) {
+            if (Prefs.getStopOnCall(this) && running) {
+                sendStatus("检测到来电，任务自动停止")
+                stopTask(returnToStart = false)
+            }
+        }
+    }
+
+    private fun registerCallListener() {
+        try {
+            if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) !=
+                PackageManager.PERMISSION_GRANTED
+            ) return
+            val tm = getSystemService(TELEPHONY_SERVICE) as? TelephonyManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val cb = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
+                    override fun onCallStateChanged(state: Int) {
+                        this@AutoClickAccessibilityService.onCallStateChanged(state)
+                    }
+                }
+                phoneCallback = cb
+                tm.registerTelephonyCallback(mainExecutor, cb)
+            } else {
+                @Suppress("DEPRECATION")
+                val listener = object : PhoneStateListener() {
+                    @Deprecated("Deprecated in Java")
+                    override fun onCallStateChanged(state: Int, phoneNumber: String?) {
+                        this@AutoClickAccessibilityService.onCallStateChanged(state)
+                    }
+                }
+                phoneListener = listener
+                @Suppress("DEPRECATION")
+                tm.listen(listener, PhoneStateListener.LISTEN_CALL_STATE)
+            }
+        } catch (_: Exception) {
+            // 无权限/机型不支持时静默跳过，来电停止只是可选功能
+        }
+    }
+
+    private fun unregisterCallListener() {
+        try {
+            val tm = getSystemService(TELEPHONY_SERVICE) as? TelephonyManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                phoneCallback?.let { tm.unregisterTelephonyCallback(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                phoneListener?.let { tm.listen(it, PhoneStateListener.LISTEN_NONE) }
+            }
+        } catch (_: Exception) {
+        }
+        phoneCallback = null
+        phoneListener = null
+    }
+
+    /** 自定义 UI 改了来电开关/刚授权后可调用，重新注册监听。 */
+    fun refreshCallListener() {
+        unregisterCallListener()
+        registerCallListener()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
@@ -108,11 +183,10 @@ class AutoClickAccessibilityService : AccessibilityService() {
 
                         sendStatus(
                             "循环 $loopText · 步骤 ${index + 1}/${config.steps.size} · " +
-                                "点击 (${point.first}, ${point.second})"
+                                "${step.type.label} (${point.first}, ${point.second})"
                         )
 
-                        val dispatched =
-                            dispatchClickSuspend(point.first, point.second, config.durationMs)
+                        val dispatched = dispatchStepSuspend(step, point, config)
 
                         if (!dispatched) {
                             consecutiveFailures++
@@ -435,6 +509,40 @@ class AutoClickAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** 按点位类型执行（1.7.6）：点击/滑动/双击/长按/长按10秒/主页/返回/通知栏。 */
+    private suspend fun dispatchStepSuspend(
+        step: ClickStep,
+        point: Pair<Int, Int>,
+        config: TaskConfig
+    ): Boolean = when (step.type) {
+        StepType.CLICK -> dispatchClickSuspend(point.first, point.second, config.durationMs)
+        StepType.DOUBLE -> {
+            val first = dispatchClickSuspend(point.first, point.second, config.durationMs)
+            delay(90L)
+            val second = dispatchClickSuspend(point.first, point.second, config.durationMs)
+            first && second
+        }
+        StepType.LONG -> dispatchClickSuspend(
+            point.first, point.second, maxOf(config.durationMs, 600L)
+        )
+        StepType.LONG10 -> dispatchClickSuspend(point.first, point.second, 10_000L)
+        StepType.SWIPE -> {
+            val (w, h) = ScreenSize.realSize(this)
+            val endX = (if (step.x2 >= 0) step.x2 else step.x)
+                .coerceIn(0, (w - 1).coerceAtLeast(0))
+            val endY = (if (step.y2 >= 0) step.y2 else step.y - h / 4)
+                .coerceIn(0, (h - 1).coerceAtLeast(0))
+            val path = Path().apply {
+                moveTo(point.first.toFloat(), point.second.toFloat())
+                lineTo(endX.toFloat(), endY.toFloat())
+            }
+            dispatchPathSuspend(path, config.swipeDurationMs)
+        }
+        StepType.HOME -> performGlobalAction(GLOBAL_ACTION_HOME)
+        StepType.BACK -> performGlobalAction(GLOBAL_ACTION_BACK)
+        StepType.NOTIFICATIONS -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+    }
+
     private suspend fun dispatchClickSuspend(
         x: Int,
         y: Int,
@@ -662,6 +770,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        unregisterCallListener()
         stopTask(notify = false, returnToStart = false)
         scope.cancel()
         if (instance === this) {

@@ -92,11 +92,11 @@ object OverlayController {
 
         val app = appContext ?: context.applicationContext
         val steps = Prefs.loadConfig(context).steps
-        // 准星缩小（56dp → 44dp 窗口，绘制再内缩），仍可拖动定位
-        val size = dp(app, 44)
+        // 准星大小按自定义 UI（小36/正常44/大54dp）
+        val size = dp(app, when (Prefs.getMarkerSize(app)) { 0 -> 36; 2 -> 54; else -> 44 })
         val running = AutoClickAccessibilityService.instance?.isRunning == true
         steps.forEachIndexed { index, step ->
-            val marker = CrosshairView(app, index + 1, step.enabled)
+            val marker = CrosshairView(app, index + 1, step.enabled, step.type)
             val params = overlayParams(size, size, touchable = !running).apply {
                 x = step.x - size / 2
                 y = step.y - size / 2
@@ -201,11 +201,13 @@ object OverlayController {
             y = dp(app, 180)
         }
 
+        val btnSize = when (Prefs.getControlSize(app)) { 0 -> 36; 2 -> 52; else -> 44 }
         fun toolButton(iconRes: Int, desc: String): ImageButton =
-            UiStyle.iconButton(app, iconRes, desc)
+            UiStyle.iconButton(app, iconRes, desc, sizeDp = btnSize,
+                iconPaddingDp = btnSize / 4)
 
         val play = toolButton(R.drawable.ic_play, "开始/暂停")
-        val add = toolButton(R.drawable.ic_plus, "添加点位")
+        val add = toolButton(R.drawable.ic_plus, "添加功能（点击/滑动/双击/长按/按键）")
         val remove = toolButton(R.drawable.ic_minus, "删除点位")
         val gear = toolButton(R.drawable.ic_settings, "设置")
         val hide = toolButton(R.drawable.ic_eye, "显示/隐藏标记")
@@ -213,7 +215,7 @@ object OverlayController {
         val close = toolButton(R.drawable.ic_close, "关闭悬浮窗")
 
         play.setOnClickListener { onPlayClicked() }
-        add.setOnClickListener { onAddPointClicked() }
+        add.setOnClickListener { showAddMenu() }
         remove.setOnClickListener { onRemovePointClicked() }
         gear.setOnClickListener { onGearClicked() }
         hide.setOnClickListener { onHideClicked() }
@@ -257,6 +259,7 @@ object OverlayController {
         toolbarParams = null
         playButton = null
         hideButton = null
+        dismissStepMenu()
         hideMarkers()
         onToolbarVisibilityChanged?.invoke(false)
     }
@@ -290,28 +293,60 @@ object OverlayController {
         service.startTask(config)
     }
 
-    private fun onAddPointClicked() {
+    /** ＋加功能菜单（1.7.6，参考***）：选类型后在屏幕中央生成对应准星。 */
+    private fun showAddMenu() {
         val context = appContext ?: return
+        val wm = ensureWindowManager(context)
+        dismissStepMenu()
+        val menu = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(context, 6), dp(context, 6), dp(context, 6), dp(context, 6))
+            setBackgroundResource(R.drawable.overlay_panel_bg)
+            elevation = dp(context, 6).toFloat()
+        }
+        StepType.values().forEach { type ->
+            menu.addView(TextView(context).apply {
+                text = type.label
+                textSize = 15f
+                setTextColor(UiStyle.TEXT_PRIMARY)
+                gravity = Gravity.CENTER
+                setPadding(dp(context, 22), dp(context, 9), dp(context, 22), dp(context, 9))
+                isClickable = true
+                setOnClickListener { onAddPointClicked(type) }
+            })
+        }
+        menu.addView(TextView(context).apply {
+            text = "取消"; textSize = 15f; setTextColor(UiStyle.TEXT_SECONDARY)
+            gravity = Gravity.CENTER
+            setPadding(dp(context, 22), dp(context, 9), dp(context, 22), dp(context, 9))
+            isClickable = true
+            setOnClickListener { dismissStepMenu() }
+        })
+        val params = overlayParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT
+        ).apply { x = dp(context, 58); y = dp(context, 160) }
+        try { wm.addView(menu, params); stepMenuView = menu } catch (_: Exception) {}
+    }
+
+    private fun onAddPointClicked(type: StepType = StepType.CLICK) {
+        val context = appContext ?: return
+        dismissStepMenu()
         val config = Prefs.loadConfig(context)
         val (screenWidth, screenHeight) = ScreenSize.realSize(context)
-        // 新点位放在屏幕中央附近，逐个错开，避免完全重叠
         val offset = (config.steps.size % 6) * dp(context, 36)
+        val cx = (screenWidth / 2 + offset).coerceIn(0, screenWidth - 1)
+        val cy = (screenHeight / 2 + offset).coerceIn(0, screenHeight - 1)
         val step = ClickStep(
-            x = (screenWidth / 2 + offset).coerceIn(0, screenWidth - 1),
-            y = (screenHeight / 2 + offset).coerceIn(0, screenHeight - 1)
+            x = cx, y = cy, type = type,
+            x2 = if (type == StepType.SWIPE) cx else -1,
+            y2 = if (type == StepType.SWIPE) (cy - screenHeight / 4).coerceAtLeast(0) else -1
         )
         val steps = config.steps + step
         Prefs.saveSteps(context, steps)
-        // 尊重用户的隐藏设置：不擅自打开标记，提示开启方式
         refreshMarkers(context)
-        toast(
-            context,
-            if (Prefs.getShowClickerMarkers(context)) {
-                "已添加点位 ${steps.size}，拖动准星到目标位置"
-            } else {
-                "已添加点位 ${steps.size}（标记已隐藏，点眼睛图标可显示）"
-            }
-        )
+        toast(context, "已添加${type.label} ${steps.size}，拖动准星到目标位置" +
+            if (type == StepType.SWIPE) "（默认向上滑，终点随准星一起移动）" else "")
     }
 
     private fun onRemovePointClicked() {
@@ -389,6 +424,11 @@ object OverlayController {
             ) { onToggleStepClicked(index) }
         )
         menu.addView(
+            menuItem("类型：${step.type.label}（点按切换）", UiStyle.TEXT_PRIMARY) {
+                onCycleStepTypeClicked(index)
+            }
+        )
+        menu.addView(
             menuItem("删除此点位", UiStyle.DANGER) { onDeleteStepClicked(index) }
         )
         menu.addView(
@@ -441,6 +481,25 @@ object OverlayController {
         )
     }
 
+    /** 长按菜单里循环切换点位类型。 */
+    private fun onCycleStepTypeClicked(index: Int) {
+        val context = appContext ?: return
+        val config = Prefs.loadConfig(context)
+        val step = config.steps.getOrNull(index) ?: return
+        val next = StepType.values()[(step.type.ordinal + 1) % StepType.values().size]
+        val (_, screenHeight) = ScreenSize.realSize(context)
+        val steps = config.steps.toMutableList()
+        steps[index] = step.copy(
+            type = next,
+            x2 = if (next == StepType.SWIPE && step.x2 < 0) step.x else step.x2,
+            y2 = if (next == StepType.SWIPE && step.y2 < 0)
+                (step.y - screenHeight / 4).coerceAtLeast(0) else step.y2
+        )
+        Prefs.saveSteps(context, steps)
+        refreshMarkers(context)
+        toast(context, "点位 ${index + 1} 已切换为${next.label}")
+    }
+
     /** 删除单个点位，其余点位编号自动顺延。 */
     private fun onDeleteStepClicked(index: Int) {
         val context = appContext ?: return
@@ -472,9 +531,8 @@ object OverlayController {
         playButton?.setImageResource(
             if (running) R.drawable.ic_pause else R.drawable.ic_play
         )
-        playButton?.setColorFilter(
-            if (running) UiStyle.DANGER else UiStyle.PRIMARY_DARK
-        )
+        val theme = appContext?.let { Prefs.getThemeColor(it) } ?: UiStyle.PRIMARY_DARK
+        playButton?.setColorFilter(if (running) UiStyle.DANGER else theme)
     }
 
     private fun syncHideButton() {
@@ -498,13 +556,14 @@ object OverlayController {
     private class CrosshairView(
         context: Context,
         private val number: Int,
-        private val enabled: Boolean = true
+        private val enabled: Boolean = true,
+        private val type: StepType = StepType.CLICK
     ) : View(context) {
         private val density = context.resources.displayMetrics.density
         private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 2.5f * density
-            color = if (enabled) UiStyle.PRIMARY_DARK else UiStyle.TEXT_SECONDARY
+            color = if (enabled) Prefs.getThemeColor(context) else UiStyle.TEXT_SECONDARY
             if (!enabled) {
                 pathEffect = DashPathEffect(floatArrayOf(6f * density, 4f * density), 0f)
             }
@@ -541,7 +600,17 @@ object OverlayController {
             canvas.drawLine(cx, cy - radius, cx, cy - tick, ringPaint)
             canvas.drawLine(cx, cy + tick, cx, cy + radius, ringPaint)
             val baseline = cy - (textPaint.descent() + textPaint.ascent()) / 2f
-            canvas.drawText(number.toString(), cx, baseline, textPaint)
+            val label = when (type) {
+                StepType.CLICK -> number.toString()
+                StepType.SWIPE -> "$number↗"
+                StepType.DOUBLE -> "$number×2"
+                StepType.LONG -> "$number长"
+                StepType.LONG10 -> "$number10"
+                StepType.HOME -> "$number⌂"
+                StepType.BACK -> "$number←"
+                StepType.NOTIFICATIONS -> "$number↓"
+            }
+            canvas.drawText(label, cx, baseline, textPaint)
             if (!enabled) {
                 // 已隐藏：加一条斜线，与正常点位一眼区分
                 val offset = radius * 0.72f
@@ -625,9 +694,13 @@ object OverlayController {
             val config = Prefs.loadConfig(context)
             if (index !in config.steps.indices) return
             val steps = config.steps.toMutableList()
-            steps[index] = steps[index].copy(
-                x = params.x + view.width / 2,
-                y = params.y + view.height / 2
+            val old = steps[index]
+            val newX = params.x + view.width / 2
+            val newY = params.y + view.height / 2
+            steps[index] = old.copy(
+                x = newX, y = newY,
+                x2 = if (old.x2 >= 0) old.x2 + (newX - old.x) else old.x2,
+                y2 = if (old.y2 >= 0) old.y2 + (newY - old.y) else old.y2
             )
             Prefs.saveSteps(context, steps)
         }

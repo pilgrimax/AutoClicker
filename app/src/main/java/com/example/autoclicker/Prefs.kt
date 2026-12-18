@@ -4,11 +4,33 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** 连点器点位类型（1.7.6 新增，参考***加功能菜单）。 */
+enum class StepType(val key: String, val label: String) {
+    CLICK("click", "点击"),
+    SWIPE("swipe", "滑动"),
+    DOUBLE("double", "双击"),
+    LONG("long", "长按"),
+    LONG10("long10", "长按10秒"),
+    HOME("home", "主页键"),
+    BACK("back", "返回键"),
+    NOTIFICATIONS("notifications", "打开通知栏");
+
+    companion object {
+        fun fromKey(key: String?): StepType =
+            values().firstOrNull { it.key == key } ?: CLICK
+    }
+}
+
 data class ClickStep(
     val x: Int,
     val y: Int,
     /** false = 已隐藏：保留点位但执行时跳过（1.7.5 新增，长按准星切换）。 */
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    /** 点位类型（1.7.6 新增，旧数据默认点击）。 */
+    val type: StepType = StepType.CLICK,
+    /** 滑动终点（仅 SWIPE 用，-1 表示未设置）。 */
+    val x2: Int = -1,
+    val y2: Int = -1
 )
 
 data class TaskConfig(
@@ -65,6 +87,11 @@ object Prefs {
     private const val KEY_CLOCK_OVERLAY_Y = "clock_overlay_y"
     private const val KEY_CROSS_APP = "cross_app_support"
     private const val KEY_PROFILES = "profiles"
+    // 自定义 UI（1.7.6）：控件大小/准星大小 0小 1正常 2大，皮肤主题色，来电自动停止
+    private const val KEY_CONTROL_SIZE = "ui_control_size"
+    private const val KEY_MARKER_SIZE = "ui_marker_size"
+    private const val KEY_THEME_COLOR = "ui_theme_color"
+    private const val KEY_STOP_ON_CALL = "stop_on_call"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -76,6 +103,9 @@ object Prefs {
                 put("x", step.x)
                 put("y", step.y)
                 put("enabled", step.enabled)
+                put("type", step.type.key)
+                put("x2", step.x2)
+                put("y2", step.y2)
             })
         }
         return array
@@ -92,7 +122,10 @@ object Prefs {
                     ClickStep(
                         obj.getInt("x"),
                         obj.getInt("y"),
-                        obj.optBoolean("enabled", true)
+                        obj.optBoolean("enabled", true),
+                        StepType.fromKey(obj.optString("type")),
+                        obj.optInt("x2", -1),
+                        obj.optInt("y2", -1)
                     )
                 )
             }
@@ -239,6 +272,27 @@ object Prefs {
 
     fun getClockOverlayY(context: Context): Int =
         prefs(context).getInt(KEY_CLOCK_OVERLAY_Y, -1)
+
+    fun saveControlSize(context: Context, size: Int) {
+        prefs(context).edit().putInt(KEY_CONTROL_SIZE, size.coerceIn(0, 2)).apply()
+    }
+    fun getControlSize(context: Context): Int =
+        prefs(context).getInt(KEY_CONTROL_SIZE, 1).coerceIn(0, 2)
+    fun saveMarkerSize(context: Context, size: Int) {
+        prefs(context).edit().putInt(KEY_MARKER_SIZE, size.coerceIn(0, 2)).apply()
+    }
+    fun getMarkerSize(context: Context): Int =
+        prefs(context).getInt(KEY_MARKER_SIZE, 1).coerceIn(0, 2)
+    fun saveThemeColor(context: Context, color: Int) {
+        prefs(context).edit().putInt(KEY_THEME_COLOR, color).apply()
+    }
+    fun getThemeColor(context: Context): Int =
+        prefs(context).getInt(KEY_THEME_COLOR, UiStyle.PRIMARY_DARK)
+    fun saveStopOnCall(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_STOP_ON_CALL, enabled).apply()
+    }
+    fun getStopOnCall(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_STOP_ON_CALL, false)
 
     fun saveCrossApp(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_CROSS_APP, enabled).apply()

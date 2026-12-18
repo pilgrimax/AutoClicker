@@ -17,8 +17,8 @@ android {
         applicationId = "com.example.autoclicker"
         minSdk = 26
         targetSdk = 34
-        versionCode = 21
-        versionName = "1.7.5"
+        versionCode = 22
+        versionName = "1.7.6"
     }
 
     signingConfigs {

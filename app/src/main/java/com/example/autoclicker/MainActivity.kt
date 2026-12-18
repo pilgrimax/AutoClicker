@@ -128,23 +128,14 @@ class MainActivity : Activity() {
     private fun setupButtons() {
         // 连点器保留：大按钮启动/关闭悬浮工具条；录制器为独立入口
         binding.launchButton.setOnClickListener { toggleClickerToolbar() }
-        binding.recorderButton.setOnClickListener {
-            startActivity(Intent(this, RecorderActivity::class.java))
-        }
         binding.settingsButton.setOnClickListener { showClickerSettings() }
         binding.archiveButton.setOnClickListener { showArchives() }
-        binding.addStepButton.setOnClickListener { addClickStep() }
-        binding.removeStepButton.setOnClickListener { removeLastClickStep() }
-        binding.clearStepsButton.setOnClickListener { clearClickSteps() }
-        binding.crossAppSwitch.setOnCheckedChangeListener { _, checked ->
-            Prefs.saveCrossApp(this, checked)
-        }
+        binding.customUiButton.setOnClickListener { showCustomUi() }
         OverlayController.onToolbarVisibilityChanged = { showing ->
             runOnUiThread { updateLaunchButton(showing) }
         }
         updateLaunchButton(OverlayController.isToolbarShowing)
         binding.menuButton.setOnClickListener { showFaq() }
-        binding.faqButton.setOnClickListener { showFaq() }
         binding.tabRecorder.setOnClickListener {
             startActivity(Intent(this, RecorderActivity::class.java))
         }
@@ -228,73 +219,100 @@ class MainActivity : Activity() {
 
     private fun refreshClickerUi() {
         val config = Prefs.loadConfig(this)
-        binding.crossAppSwitch.isChecked = Prefs.getCrossApp(this)
+        // 主界面不再展示步骤列表，只留一行参数摘要（步骤在悬浮窗操作）
         binding.clickerSummary.text =
-            "周期 ${config.intervalMs}MS · 触摸 ${config.durationMs}MS · " +
+            "${config.steps.size} 个点位 · 周期 ${config.intervalMs}MS · 触摸 ${config.durationMs}MS · " +
                 "循环 ${if (config.loopCount == 0) "无限" else config.loopCount.toString()} 次 · " +
                 "随机距离 ${config.randomRadiusPx}PX"
-        binding.stepsText.text = if (config.steps.isEmpty()) {
-            "暂无点位，点「添加点位」或启动后用工具条加号添加"
-        } else {
-            config.steps.mapIndexed { i, s ->
-                "${i + 1}. (${s.x}, ${s.y})${if (s.enabled) "" else "（已隐藏）"}"
-            }
-                .joinToString("\n")
-        }
         updateLaunchButton(OverlayController.isToolbarShowing)
     }
 
-    private fun addClickStep() {
-        val config = Prefs.loadConfig(this)
-        val (w, h) = ScreenSize.realSize(this)
-        val offset = (config.steps.size % 6) * (36 * resources.displayMetrics.density).toInt()
-        val step = ClickStep(
-            x = (w / 2 + offset).coerceIn(0, (w - 1).coerceAtLeast(0)),
-            y = (h / 2 + offset).coerceIn(0, (h - 1).coerceAtLeast(0))
-        )
-        Prefs.saveSteps(this, config.steps + step)
-        // 尊重用户的隐藏设置：不擅自打开标记
-        if (OverlayController.isToolbarShowing) OverlayController.refreshMarkers(this)
-        refreshClickerUi()
-        reloadScheduleScripts()
-        toast(
-            if (Prefs.getShowClickerMarkers(this)) {
-                "已添加点位 ${config.steps.size + 1}，启动连点器后拖动准星定位"
-            } else {
-                "已添加点位 ${config.steps.size + 1}（标记已隐藏，点工具条眼睛图标显示后可拖动定位）"
-            }
-        )
-    }
-
-    private fun removeLastClickStep() {
-        val config = Prefs.loadConfig(this)
-        if (config.steps.isEmpty()) {
-            toast("没有可删除的点位")
-            return
+    /** 自定义 UI（1.7.6）：控件大小、准星大小、皮肤主题色、来电自动停止。 */
+    private fun showCustomUi() {
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, 0, pad, pad)
         }
-        Prefs.saveSteps(this, config.steps.dropLast(1))
-        if (OverlayController.isToolbarShowing) OverlayController.refreshMarkers(this)
-        refreshClickerUi()
-        reloadScheduleScripts()
-    }
-
-    private fun clearClickSteps() {
-        if (Prefs.loadConfig(this).steps.isEmpty()) {
-            toast("暂无点位")
-            return
+        fun label(text: String) = TextView(this).apply {
+            this.text = text; textSize = 14f; setPadding(0, 18, 0, 6)
         }
-        AlertDialog.Builder(this)
-            .setTitle("清空点位")
-            .setMessage("确定删除全部连点器点位吗？参数和存档不受影响。")
-            .setPositiveButton("清空") { _, _ ->
-                Prefs.saveSteps(this, emptyList())
-                if (OverlayController.isToolbarShowing) {
-                    OverlayController.refreshMarkers(this)
+        fun choiceRow(current: Int, options: List<String>, onPick: (Int) -> Unit): LinearLayout {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val buttons = mutableListOf<Button>()
+            options.forEachIndexed { i, name ->
+                val b = Button(this).apply {
+                    text = if (i == current) "● $name" else name
+                    textSize = 13f
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    setOnClickListener {
+                        onPick(i)
+                        buttons.forEachIndexed { j, btn ->
+                            btn.text = if (j == i) "● ${options[j]}" else options[j]
+                        }
+                    }
                 }
-                refreshClickerUi()
-                reloadScheduleScripts()
+                buttons.add(b); row.addView(b)
             }
-            .setNegativeButton("取消", null)
+            return row
+        }
+        layout.addView(label("悬浮控件按钮大小"))
+        layout.addView(choiceRow(Prefs.getControlSize(this), listOf("小", "正常", "大")) {
+            Prefs.saveControlSize(this, it)
+            toast("控件大小已改，重新启动连点器后生效")
+        })
+        layout.addView(label("点击准星大小"))
+        layout.addView(choiceRow(Prefs.getMarkerSize(this), listOf("小", "正常", "大")) {
+            Prefs.saveMarkerSize(this, it)
+            if (OverlayController.isToolbarShowing) OverlayController.refreshMarkers(this)
+        })
+        layout.addView(label("皮肤（主题色）"))
+        val themes = listOf(
+            "绿色" to 0xFF137A3D.toInt(), "蓝色" to 0xFF1565C0.toInt(),
+            "橙色" to 0xFFEF6C00.toInt(), "紫色" to 0xFF6A1B9A.toInt()
+        )
+        val themeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        themes.forEach { (name, color) ->
+            themeRow.addView(Button(this).apply {
+                text = name; textSize = 13f; setTextColor(color)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    Prefs.saveThemeColor(this@MainActivity, color)
+                    if (OverlayController.isToolbarShowing) {
+                        OverlayController.refreshMarkers(this@MainActivity)
+                    }
+                    toast("皮肤已切换为$name")
+                }
+            })
+        }
+        layout.addView(themeRow)
+        val callSwitch = Switch(this).apply {
+            text = "来电自动停止"
+            isChecked = Prefs.getStopOnCall(this@MainActivity)
+            setPadding(0, 20, 0, 0)
+            setOnCheckedChangeListener { _, checked ->
+                Prefs.saveStopOnCall(this@MainActivity, checked)
+                if (checked && checkSelfPermission(Manifest.permission.READ_PHONE_STATE) !=
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    requestPermissions(
+                        arrayOf(Manifest.permission.READ_PHONE_STATE), REQUEST_PHONE_STATE
+                    )
+                    toast("需要电话状态权限才能检测来电，不授权则不生效")
+                } else {
+                    AutoClickAccessibilityService.instance?.refreshCallListener()
+                }
+            }
+        }
+        layout.addView(callSwitch)
+        layout.addView(TextView(this).apply {
+            text = "开启后任务运行中来电会自动停止。需要电话状态权限；不授权不影响其他功能。"
+            textSize = 12f; setPadding(0, 4, 0, 0)
+        })
+        AlertDialog.Builder(this)
+            .setTitle("自定义 UI")
+            .setView(ScrollView(this).apply { addView(layout) })
+            .setPositiveButton("完成", null)
             .show()
     }
 
@@ -410,13 +428,31 @@ class MainActivity : Activity() {
         val dialog = AlertDialog.Builder(this)
             .setTitle("连点器存档")
             .setView(scroll)
-            .setPositiveButton("保存当前配置") { _, _ ->
+            .setPositiveButton("保存当前点击位置") { _, _ ->
                 val name = nameInput.text.toString().trim()
                     .ifBlank { "存档 ${profiles.size + 1}" }
-                profiles.add(Profile(name, Prefs.loadConfig(this)))
+                val existing = profiles.indexOfFirst { it.name == name }
+                if (existing >= 0) {
+                    profiles[existing] = Profile(name, Prefs.loadConfig(this))
+                } else {
+                    profiles.add(Profile(name, Prefs.loadConfig(this)))
+                }
                 Prefs.saveProfiles(this, profiles)
                 toast("已保存存档「$name」")
                 appendStatus("已保存连点器存档「$name」")
+            }
+            .setNeutralButton("另存为") { _, _ ->
+                var name = nameInput.text.toString().trim()
+                    .ifBlank { "存档 ${profiles.size + 1}" }
+                var suffix = 2
+                val base = name
+                while (profiles.any { it.name == name }) {
+                    name = "$base ($suffix)"; suffix++
+                }
+                profiles.add(Profile(name, Prefs.loadConfig(this)))
+                Prefs.saveProfiles(this, profiles)
+                toast("已另存为「$name」")
+                appendStatus("已另存连点器存档「$name」")
             }
             .setNegativeButton("关闭", null)
             .create()
@@ -1083,6 +1119,22 @@ class MainActivity : Activity() {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_PHONE_STATE) {
+            AutoClickAccessibilityService.instance?.refreshCallListener()
+            toast(
+                if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                    "来电自动停止已开启"
+                } else {
+                    "未授权电话状态，来电自动停止不生效"
+                }
+            )
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         // 录制器页可能新建/改过脚本或定时，回来统一刷新
@@ -1100,5 +1152,6 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQUEST_NOTIFICATIONS = 3002
+        private const val REQUEST_PHONE_STATE = 3003
     }
 }

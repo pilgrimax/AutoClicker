@@ -235,10 +235,10 @@ object RecorderController {
             iconRes: Int,
             desc: String,
             tint: Int = UiStyle.ICON_TINT
-        ): ImageButton = UiStyle.iconButton(app, iconRes, desc, tint)
+        ): ImageButton = UiStyle.iconButton(app, iconRes, desc, tint, sizeDp = 36, iconPaddingDp = 9)
 
         val title = TextView(app).apply {
-            textSize = 16f
+            textSize = 14f
             setTextColor(UiStyle.TEXT_PRIMARY)
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             isSingleLine = true
@@ -256,7 +256,7 @@ object RecorderController {
         val titleBar = LinearLayout(app).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(app, 10), dp(app, 2), dp(app, 2), dp(app, 2))
+            setPadding(dp(app, 8), dp(app, 0), dp(app, 0), dp(app, 0))
             addView(title)
             addView(save)
             addView(move)
@@ -282,7 +282,7 @@ object RecorderController {
         }
 
         val status = TextView(app).apply {
-            textSize = 13f
+            textSize = 12f
             setTextColor(UiStyle.TEXT_PRIMARY)
         }
         val actions = LinearLayout(app).apply {
@@ -291,13 +291,13 @@ object RecorderController {
         val actionsScroll = ScrollView(app).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(app, 176)
+                dp(app, 120)
             )
             addView(actions)
         }
         val rightColumn = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(app, 6), dp(app, 8), dp(app, 10), dp(app, 8))
+            setPadding(dp(app, 4), dp(app, 4), dp(app, 8), dp(app, 4))
             layoutParams = LinearLayout.LayoutParams(
                 0,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -321,7 +321,7 @@ object RecorderController {
             addView(body)
         }
 
-        val params = overlayParams(dp(app, 244), WindowManager.LayoutParams.WRAP_CONTENT)
+        val params = overlayParams(dp(app, 208), WindowManager.LayoutParams.WRAP_CONTENT)
             .apply {
                 x = dp(app, 6)
                 y = dp(app, 140)
@@ -473,7 +473,7 @@ object RecorderController {
         val context = appContext ?: return
         actionsScroll?.layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
-            dp(context, (current.actions.size.coerceIn(1, 5)) * 36)
+            dp(context, (current.actions.size.coerceIn(1, 4)) * 30)
         )
         list.removeAllViews()
         if (current.actions.isEmpty()) {
@@ -509,8 +509,8 @@ object RecorderController {
                 context,
                 R.drawable.ic_edit,
                 "编辑动作 ${index + 1}",
-                sizeDp = 36,
-                iconPaddingDp = 10
+                sizeDp = 30,
+                iconPaddingDp = 8
             ).apply {
                 setOnClickListener { editActionAt(index) }
             }
@@ -519,8 +519,8 @@ object RecorderController {
                 R.drawable.ic_close,
                 "删除动作 ${index + 1}",
                 tint = UiStyle.DANGER,
-                sizeDp = 36,
-                iconPaddingDp = 10
+                sizeDp = 30,
+                iconPaddingDp = 8
             ).apply {
                 setOnClickListener { removeActionAt(index) }
             }

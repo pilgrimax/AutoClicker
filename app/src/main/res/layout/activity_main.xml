@@ -34,51 +34,14 @@
                     android:layout_marginStart="10dp" android:layout_weight="1"
                     android:background="@drawable/btn_white" android:fontFamily="sans-serif-medium"
                     android:text="存档" android:textColor="@color/primary_dark" android:textSize="16sp" />
+                <Button android:id="@+id/custom_ui_button" android:layout_width="0dp" android:layout_height="54dp"
+                    android:layout_marginStart="10dp" android:layout_weight="1"
+                    android:background="@drawable/btn_white" android:fontFamily="sans-serif-medium"
+                    android:text="自定义 UI" android:textColor="@color/primary_dark" android:textSize="16sp" />
             </LinearLayout>
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="10dp" android:gravity="center_vertical" android:orientation="horizontal">
-                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-                    android:fontFamily="sans-serif-medium" android:text="跨应用支持"
-                    android:textColor="@color/text_primary" android:textSize="16sp" />
-                <Switch android:id="@+id/cross_app_switch" android:layout_width="wrap_content" android:layout_height="wrap_content" />
-            </LinearLayout>
-            <Button android:id="@+id/recorder_button" android:layout_width="match_parent" android:layout_height="54dp"
-                android:layout_marginTop="10dp" android:background="@drawable/btn_white" android:fontFamily="sans-serif-medium"
-                android:text="打开录制器" android:textColor="@color/primary_dark" android:textSize="16sp" />
-            <Button android:id="@+id/faq_button" android:layout_width="match_parent" android:layout_height="54dp"
-                android:layout_marginTop="10dp" android:background="@drawable/btn_white" android:fontFamily="sans-serif-medium"
-                android:text="常见问题" android:textColor="@color/primary_dark" android:textSize="16sp" />
-            <TextView style="@style/TextAppearance.AutoClicker.Secondary" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:layout_marginTop="12dp" android:layout_marginHorizontal="4dp"
-                android:text="连点器：启动后用悬浮工具条增删点位、拖动小号准星定位、播放多步骤连点。录制器：可录制手势，也可手动添加点击/滑动步骤并定时执行。请仅在获得授权的设备和应用中使用。" />
-
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/section_gap" android:background="@drawable/card_bg"
-                android:elevation="1dp" android:orientation="vertical" android:padding="@dimen/card_padding">
-                <TextView style="@style/TextAppearance.AutoClicker.Title" android:layout_width="wrap_content"
-                    android:layout_height="wrap_content" android:text="连点器步骤" />
-                <TextView android:id="@+id/clicker_summary" style="@style/TextAppearance.AutoClicker.Secondary"
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp" android:layout_marginHorizontal="4dp" android:text="—" />
-                <TextView android:id="@+id/steps_text" style="@style/TextAppearance.AutoClicker.Secondary"
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp" android:layout_marginHorizontal="4dp" android:text="暂无点位" />
-                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp" android:orientation="horizontal">
-                    <Button android:id="@+id/add_step_button" android:layout_width="0dp" android:layout_height="50dp"
-                        android:layout_weight="1" android:background="@drawable/btn_tint"
-                        android:text="添加点位" android:textColor="@color/primary_dark" />
-                    <Button android:id="@+id/remove_step_button" android:layout_width="0dp" android:layout_height="50dp"
-                        android:layout_marginStart="8dp" android:layout_weight="1"
-                        android:background="@drawable/btn_tint" android:text="删最后一点"
-                        android:textColor="@color/primary_dark" />
-                    <Button android:id="@+id/clear_steps_button" android:layout_width="0dp" android:layout_height="50dp"
-                        android:layout_marginStart="8dp" android:layout_weight="1"
-                        android:background="@drawable/btn_outline_danger" android:text="清空"
-                        android:textColor="@color/danger" />
-                </LinearLayout>
-            </LinearLayout>
-            
+            <TextView android:id="@+id/clicker_summary" style="@style/TextAppearance.AutoClicker.Secondary"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:layout_marginHorizontal="4dp" android:text="—" />
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/section_gap" android:background="@drawable/card_bg"
                 android:elevation="1dp" android:orientation="vertical" android:padding="@dimen/card_padding">
