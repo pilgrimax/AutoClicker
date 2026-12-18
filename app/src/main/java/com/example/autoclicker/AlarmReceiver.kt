@@ -60,6 +60,8 @@ class AlarmReceiver : BroadcastReceiver() {
                     "AutoClicker:alarm"
                 )
                 wakeLock.acquire(10_000L)
+                // 定时启动也要弹出悬浮工具条，否则没法停止（1.7.8）
+                OverlayController.showToolbar(context)
                 service.startTask(config)
             }
         }

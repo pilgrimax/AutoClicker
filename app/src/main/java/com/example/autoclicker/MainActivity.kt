@@ -1119,8 +1119,10 @@ class MainActivity : Activity() {
             lines--
         }
         binding.statusText.text = log.toString()
+        // 只滚日志区内部，不用 fullScroll(FOCUS_DOWN)：那会抢焦点，
+        // 导致外层整页跟着滚到最下方（开关悬浮时钟时页面弹到底）。
         binding.statusScroll.post {
-            binding.statusScroll.fullScroll(android.view.View.FOCUS_DOWN)
+            binding.statusScroll.scrollTo(0, binding.statusText.bottom)
         }
     }
 
