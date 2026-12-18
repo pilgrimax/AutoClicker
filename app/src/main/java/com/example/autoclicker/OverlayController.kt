@@ -602,13 +602,13 @@ object OverlayController {
             val baseline = cy - (textPaint.descent() + textPaint.ascent()) / 2f
             val label = when (type) {
                 StepType.CLICK -> number.toString()
-                StepType.SWIPE -> "$number↗"
-                StepType.DOUBLE -> "$number×2"
-                StepType.LONG -> "$number长"
-                StepType.LONG10 -> "$number10"
-                StepType.HOME -> "$number⌂"
-                StepType.BACK -> "$number←"
-                StepType.NOTIFICATIONS -> "$number↓"
+                StepType.SWIPE -> "${number}↗"
+                StepType.DOUBLE -> "${number}×2"
+                StepType.LONG -> "${number}长"
+                StepType.LONG10 -> "${number}10"
+                StepType.HOME -> "${number}⌂"
+                StepType.BACK -> "${number}←"
+                StepType.NOTIFICATIONS -> "${number}↓"
             }
             canvas.drawText(label, cx, baseline, textPaint)
             if (!enabled) {
