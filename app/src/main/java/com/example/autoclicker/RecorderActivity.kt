@@ -40,6 +40,7 @@ class RecorderActivity : Activity() {
                 AutoClickAccessibilityService.EXTRA_STATUS
             )
             if (!message.isNullOrBlank()) {
+                AppLog.append(message)
                 binding.statusText.text = message
             }
             // 播放/停止状态变化时刷新列表里的播放/暂停图标
@@ -63,8 +64,13 @@ class RecorderActivity : Activity() {
         }
 
         binding.newScriptButton.setOnClickListener { createScript() }
-        binding.menuButton.setOnClickListener {
-            toast("点脚本行或铅笔图标打开录制窗编辑步骤（录制/手动添加/改坐标，自动保存）；齿轮图标改名/通用设置；时钟图标定时执行（精确到秒）；导出图标导出 JSON")
+        binding.menuButton.setOnClickListener { view ->
+            MenuHelper.showMoreMenu(
+                this,
+                view,
+                { openMainMenu(MainActivity.MENU_UPDATE) },
+                { openMainMenu(MainActivity.MENU_LOG) }
+            )
         }
         binding.tabClicker.setOnClickListener { finish() }
         binding.tabRecorder.setOnClickListener { /* 已在录制器页 */ }
@@ -74,6 +80,14 @@ class RecorderActivity : Activity() {
         RecorderController.onScriptSaved = { reloadScripts() }
         registerStatusReceiver()
         reloadScripts()
+    }
+
+    /** 复用主界面的更新、日志和常见问题面板，保证两端菜单内容一致。 */
+    private fun openMainMenu(menu: String) {
+        startActivity(Intent(this, MainActivity::class.java).apply {
+            putExtra(MainActivity.EXTRA_OPEN_MENU, menu)
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        })
     }
 
     override fun onResume() {

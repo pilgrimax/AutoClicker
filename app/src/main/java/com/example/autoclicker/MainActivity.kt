@@ -58,7 +58,6 @@ class MainActivity : Activity() {
             }
         }
     }
-    private val log = StringBuilder()
     // 程序化同步时钟浮窗开关状态时抑制监听，避免误触发跳转/提示
     private var suppressClockSwitch = false
     private var receiverRegistered = false
@@ -87,10 +86,21 @@ class MainActivity : Activity() {
         requestNotificationPermissionIfNeeded()
         registerStatusReceiver()
         handleInstallResultIntent(intent)
+        handleMenuIntent(intent)
         // 每次打开软件静默检查；仅发现新版时弹出提醒，已是最新版或检查失败不打扰。
-        if (savedInstanceState == null) {
+        if (savedInstanceState == null && !intent.hasExtra(EXTRA_OPEN_MENU)) {
             checkForUpdate(showProgressDialog = false)
         }
+    }
+
+    /** 录制器三点菜单复用主界面功能时，通过 Intent 指定要打开的面板。 */
+    private fun handleMenuIntent(intent: Intent) {
+        when (intent.getStringExtra(EXTRA_OPEN_MENU)) {
+            MENU_UPDATE -> showUpdateDialog()
+            MENU_LOG -> showLogDialog()
+            MENU_FAQ -> showFaq()
+        }
+        intent.removeExtra(EXTRA_OPEN_MENU)
     }
 
     /** 刷新权限状态、连点器配置、定时任务列表和已设置定时状态。 */
@@ -228,19 +238,7 @@ class MainActivity : Activity() {
     }
 
     private fun showMoreMenu(anchor: View) {
-        PopupMenu(this, anchor).apply {
-            menu.add(0, 1, 0, "应用更新")
-            menu.add(0, 2, 1, "日志")
-            menu.add(0, 3, 2, "常见问题")
-            setOnMenuItemClickListener { item ->
-                when (item.itemId) {
-                    1 -> { showUpdateDialog(); true }
-                    2 -> { showLogDialog(); true }
-                    3 -> { showFaq(); true }
-                    else -> false
-                }
-            }
-        }.show()
+        MenuHelper.showMoreMenu(this, anchor, ::showUpdateDialog, ::showLogDialog)
     }
 
     private fun showUpdateDialog() {
@@ -262,7 +260,7 @@ class MainActivity : Activity() {
         if (logDialog?.isShowing == true) return
         val dialogBinding = DialogLogBinding.inflate(layoutInflater)
         logBinding = dialogBinding
-        dialogBinding.statusText.text = log.toString().ifBlank { "状态：等待操作" }
+        dialogBinding.statusText.text = AppLog.text().ifBlank { "状态：等待操作" }
         logDialog = AlertDialog.Builder(this)
             .setView(dialogBinding.root)
             .setPositiveButton("关闭", null)
@@ -623,6 +621,7 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleInstallResultIntent(intent)
+        handleMenuIntent(intent)
     }
 
     /**
@@ -992,43 +991,7 @@ class MainActivity : Activity() {
     }
 
     private fun showFaq() {
-        AlertDialog.Builder(this)
-            .setTitle("常见问题")
-            .setMessage(
-                "1. 点「启动连点器」没反应？\n" +
-                    "先确认辅助功能已开启、悬浮窗权限已授予（本页「权限」区有状态和入口）；" +
-                    "启动后左侧出现竖排悬浮工具条，点加号加点位、拖准星定位、点播放开始连点。\n\n" +
-                    "2. 辅助功能开关是灰的？\n" +
-                    "侧载应用受「受限设置」限制：系统设置 → 应用 → 任务自动点击器 → " +
-                    "权限管理 → 右上角菜单 →「允许应用获取权限」，再回辅助功能开启。\n\n" +
-                    "3. 连点器和录制器有什么区别？\n" +
-                    "连点器：多点位按周期/触摸/循环/随机距离参数重复点击，" +
-                    "设置和存档在本页。录制器：多步骤脚本，可录制手势，" +
-                    "也可点加号手动添加点击/上滑/下滑步骤，每行可编辑间隔、时长和坐标。" +
-                    "两者都能定时启动（精确到秒）。\n\n" +
-                    "4. 点位点不准？\n" +
-                    "坐标是屏幕绝对坐标，横竖屏切换或改显示大小后要重新拖标记定位；" +
-                    "通用设置里随机距离设为 0 可精确点击。\n\n" +
-                    "5. 定时到点没执行？\n" +
-                    "定时精确到秒，执行需要亮屏解锁，并把本应用加入电池优化" +
-                    "白名单/允许自启动。主界面定时卡、脚本列表和录制窗的" +
-                    "时钟图标都能设置，同一时刻只保留一个定时。\n\n" +
-                    "6. 录制窗在其他应用里不见了？\n" +
-                    "确认悬浮窗权限没被系统收回；部分国产 ROM 还要在系统管家" +
-                    "允许「显示在其他应用上层」。回放执行时录制窗会关闭、" +
-                    "只留底部「停止」按钮，结束自动恢复。\n\n" +
-                    "7. 录制时目标应用为什么没反应？\n" +
-                    "录制层会拦截触摸只做记录，不会传到目标应用（同类录制器通病）；" +
-                    "停止录制并保存后，点播放才会按轨迹和间隔回放。\n\n" +
-                    "8. 怎么更新到新版？\n" +
-                    "主界面右上角三点菜单点「应用更新」，再点「检查更新」，有新版会下载并弹系统安装确认。" +
-                    "首次更新需按提示允许本应用「安装未知应用」。更新走系统会话安装，" +
-                    "不会触发受限设置，脚本数据保留。下载好的更新包会保留，" +
-                    "退出安装或安装失败后再点「检查更新」直接安装、不用重新下载；" +
-                    "若提示签名不一致，需按弹窗引导卸载旧版后重装（数据会丢）。"
-            )
-            .setPositiveButton("知道了", null)
-            .show()
+        MenuHelper.showFaq(this)
     }
 
     /**
@@ -1256,18 +1219,8 @@ class MainActivity : Activity() {
     }
 
     private fun appendStatus(message: String) {
-        val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-        log.append("[$time] $message\n")
-        // 只保留最近 100 条，避免日志无限增长；显示区为固定高度可滚动，
-        // 页面长度不再随日志变长。
-        var lines = log.count { it == '\n' }
-        while (lines > 100) {
-            val idx = log.indexOf("\n")
-            if (idx < 0) break
-            log.delete(0, idx + 1)
-            lines--
-        }
-        logBinding?.statusText?.text = log.toString()
+        AppLog.append(message)
+        logBinding?.statusText?.text = AppLog.text()
         // 只滚日志区内部，不用 fullScroll(FOCUS_DOWN)：那会抢焦点，
         // 导致外层整页跟着滚到最下方（开关悬浮时钟时页面弹到底）。
         logBinding?.statusScroll?.post {
@@ -1324,6 +1277,10 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        const val EXTRA_OPEN_MENU = "extra_open_menu"
+        const val MENU_UPDATE = "update"
+        const val MENU_LOG = "log"
+        const val MENU_FAQ = "faq"
         private const val REQUEST_NOTIFICATIONS = 3002
         private const val REQUEST_PHONE_STATE = 3003
     }
