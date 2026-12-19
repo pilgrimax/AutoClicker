@@ -87,6 +87,10 @@ class MainActivity : Activity() {
         requestNotificationPermissionIfNeeded()
         registerStatusReceiver()
         handleInstallResultIntent(intent)
+        // 每次打开软件静默检查；仅发现新版时弹出提醒，已是最新版或检查失败不打扰。
+        if (savedInstanceState == null) {
+            checkForUpdate(showProgressDialog = false)
+        }
     }
 
     /** 刷新权限状态、连点器配置、定时任务列表和已设置定时状态。 */
@@ -707,8 +711,8 @@ class MainActivity : Activity() {
     }
 
     /** 检查 GitHub 最新 Release；有新版弹窗确认后下载并会话安装。 */
-    private fun checkForUpdate() {
-        showUpdateDialog()
+    private fun checkForUpdate(showProgressDialog: Boolean = true) {
+        if (showProgressDialog) showUpdateDialog()
         if (updateInProgress) return
         updateInProgress = true
         updateBinding?.checkUpdateButton?.isEnabled = false
@@ -731,24 +735,26 @@ class MainActivity : Activity() {
                         val latest = result.latestTag?.let { "（仓库最新 $it）" } ?: ""
                         updateBinding?.updateStatus?.text =
                             "已是最新版：当前 ${AppUpdater.currentVersionName(this)}$latest"
-                        toast("已是最新版")
+                        if (showProgressDialog) toast("已是最新版")
                     }
                     is AppUpdater.CheckResult.Failed -> {
                         // 检查失败但本地已有下载好的新版时，直接提供安装
                         val cached = cachedUpdate
                         if (cached != null) {
+                            if (!showProgressDialog) showUpdateDialog()
                             updateBinding?.updateStatus?.text =
                                 "已下载 v${cached.versionName}，点击安装（不用重新下载）"
                             showCachedInstallDialog(cached)
                         } else {
                             finishUpdateFlow()
                             updateBinding?.updateStatus?.text = result.message
-                            toast(result.message)
+                            if (showProgressDialog) toast(result.message)
                         }
                     }
                     is AppUpdater.CheckResult.UpdateAvailable -> {
                         // 保持 updateInProgress，弹窗确认/取消后再释放；
                         // 同版本更新包已下载则复用，不重新下载
+                        if (!showProgressDialog) showUpdateDialog()
                         showUpdateDialog(result.release, cachedApk)
                     }
                 }
