@@ -22,12 +22,15 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
 import com.example.autoclicker.databinding.ActivityMainBinding
+import com.example.autoclicker.databinding.DialogLogBinding
+import com.example.autoclicker.databinding.DialogUpdateBinding
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -36,6 +39,10 @@ import java.util.Locale
 class MainActivity : Activity() {
 
     private lateinit var binding: ActivityMainBinding
+    private var updateBinding: DialogUpdateBinding? = null
+    private var logBinding: DialogLogBinding? = null
+    private var updateDialog: AlertDialog? = null
+    private var logDialog: AlertDialog? = null
     // 定时卡可选的录制器脚本（与 script_spinner 顺序一致）
     private val scheduleScripts = mutableListOf<RecordScript>()
     // 定时卡可选的连点器存档（排在当前配置之后、录制器脚本之前）
@@ -173,7 +180,7 @@ class MainActivity : Activity() {
             runOnUiThread { updateLaunchButton(showing) }
         }
         updateLaunchButton(OverlayController.isToolbarShowing)
-        binding.menuButton.setOnClickListener { showFaq() }
+        binding.menuButton.setOnClickListener { view -> showMoreMenu(view) }
         binding.tabRecorder.setOnClickListener {
             startActivity(Intent(this, RecorderActivity::class.java))
         }
@@ -214,9 +221,55 @@ class MainActivity : Activity() {
             updateScheduleStatus()
         }
 
-        binding.versionText.text = "当前版本：${AppUpdater.currentVersionName(this)}"
-        binding.checkUpdateButton.setOnClickListener { checkForUpdate() }
+    }
+
+    private fun showMoreMenu(anchor: View) {
+        PopupMenu(this, anchor).apply {
+            menu.add(0, 1, 0, "应用更新")
+            menu.add(0, 2, 1, "日志")
+            menu.add(0, 3, 2, "常见问题")
+            setOnMenuItemClickListener { item ->
+                when (item.itemId) {
+                    1 -> { showUpdateDialog(); true }
+                    2 -> { showLogDialog(); true }
+                    3 -> { showFaq(); true }
+                    else -> false
+                }
+            }
+        }.show()
+    }
+
+    private fun showUpdateDialog() {
+        if (updateDialog?.isShowing == true) return
+        val dialogBinding = DialogUpdateBinding.inflate(layoutInflater)
+        updateBinding = dialogBinding
+        dialogBinding.versionText.text = "当前版本：${AppUpdater.currentVersionName(this)}"
+        dialogBinding.checkUpdateButton.setOnClickListener { checkForUpdate() }
+        updateDialog = AlertDialog.Builder(this)
+            .setView(dialogBinding.root)
+            .setPositiveButton("关闭", null)
+            .create()
+            .also { it.setOnDismissListener { updateBinding = null; updateDialog = null } }
+        updateDialog?.show()
         showCachedUpdateStatus()
+    }
+
+    private fun showLogDialog() {
+        if (logDialog?.isShowing == true) return
+        val dialogBinding = DialogLogBinding.inflate(layoutInflater)
+        logBinding = dialogBinding
+        dialogBinding.statusText.text = log.toString().ifBlank { "状态：等待操作" }
+        logDialog = AlertDialog.Builder(this)
+            .setView(dialogBinding.root)
+            .setPositiveButton("关闭", null)
+            .create()
+            .also {
+                it.setOnDismissListener { logBinding = null; logDialog = null }
+                it.show()
+                dialogBinding.statusScroll.post {
+                    dialogBinding.statusScroll.scrollTo(0, dialogBinding.statusText.bottom)
+                }
+            }
     }
 
 
@@ -554,7 +607,7 @@ class MainActivity : Activity() {
             if (cached != null) {
                 runOnUiThread {
                     if (!updateInProgress) {
-                        binding.updateStatus.text =
+                        updateBinding?.updateStatus?.text =
                             "已下载 v${cached.versionName}，点击「检查更新」即可安装（不用重新下载）"
                     }
                 }
@@ -580,7 +633,8 @@ class MainActivity : Activity() {
             return
         }
         intent.removeExtra(InstallResultReceiver.EXTRA_SIGNATURE_CONFLICT)
-        binding.updateStatus.text = "安装失败：疑似签名不一致，需卸载旧版后重装新版"
+        showUpdateDialog()
+        updateBinding?.updateStatus?.text = "安装失败：疑似签名不一致，需卸载旧版后重装新版"
         Thread {
             val cached = AppUpdater.findCachedUpdate(this)
             runOnUiThread {
@@ -654,10 +708,11 @@ class MainActivity : Activity() {
 
     /** 检查 GitHub 最新 Release；有新版弹窗确认后下载并会话安装。 */
     private fun checkForUpdate() {
+        showUpdateDialog()
         if (updateInProgress) return
         updateInProgress = true
-        binding.checkUpdateButton.isEnabled = false
-        binding.updateStatus.text = "正在检查更新…"
+        updateBinding?.checkUpdateButton?.isEnabled = false
+        updateBinding?.updateStatus?.text = "正在检查更新…"
         Thread {
             val result = AppUpdater.checkForUpdate(this)
             // 缓存扫描/校验在子线程做：同版本已下载则复用，
@@ -674,7 +729,7 @@ class MainActivity : Activity() {
                     is AppUpdater.CheckResult.UpToDate -> {
                         finishUpdateFlow()
                         val latest = result.latestTag?.let { "（仓库最新 $it）" } ?: ""
-                        binding.updateStatus.text =
+                        updateBinding?.updateStatus?.text =
                             "已是最新版：当前 ${AppUpdater.currentVersionName(this)}$latest"
                         toast("已是最新版")
                     }
@@ -682,12 +737,12 @@ class MainActivity : Activity() {
                         // 检查失败但本地已有下载好的新版时，直接提供安装
                         val cached = cachedUpdate
                         if (cached != null) {
-                            binding.updateStatus.text =
+                            updateBinding?.updateStatus?.text =
                                 "已下载 v${cached.versionName}，点击安装（不用重新下载）"
                             showCachedInstallDialog(cached)
                         } else {
                             finishUpdateFlow()
-                            binding.updateStatus.text = result.message
+                            updateBinding?.updateStatus?.text = result.message
                             toast(result.message)
                         }
                     }
@@ -716,7 +771,7 @@ class MainActivity : Activity() {
         } else {
             "已取消更新（新版 ${release.tagName} 可用）"
         }
-        binding.updateStatus.text = if (cachedApk != null) {
+        updateBinding?.updateStatus?.text = if (cachedApk != null) {
             "已下载 v${release.versionName}，点击安装（不用重新下载）"
         } else {
             "发现新版 ${release.tagName}$sizeText"
@@ -737,11 +792,11 @@ class MainActivity : Activity() {
             ) { _, _ -> downloadAndInstall(release, cachedApk) }
             .setNegativeButton("取消") { _, _ ->
                 finishUpdateFlow()
-                binding.updateStatus.text = cancelStatus
+                updateBinding?.updateStatus?.text = cancelStatus
             }
             .setOnCancelListener {
                 finishUpdateFlow()
-                binding.updateStatus.text = cancelStatus
+                updateBinding?.updateStatus?.text = cancelStatus
             }
             .show()
     }
@@ -759,12 +814,12 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("取消") { _, _ ->
                 finishUpdateFlow()
-                binding.updateStatus.text =
+                updateBinding?.updateStatus?.text =
                     "已下载 v${cached.versionName}，点击「检查更新」即可安装（不用重新下载）"
             }
             .setOnCancelListener {
                 finishUpdateFlow()
-                binding.updateStatus.text =
+                updateBinding?.updateStatus?.text =
                     "已下载 v${cached.versionName}，点击「检查更新」即可安装（不用重新下载）"
             }
             .show()
@@ -777,7 +832,7 @@ class MainActivity : Activity() {
         // 会话安装需要先允许本应用「安装未知应用」
         if (!packageManager.canRequestPackageInstalls()) {
             finishUpdateFlow()
-            binding.updateStatus.text = if (cachedApk != null) {
+            updateBinding?.updateStatus?.text = if (cachedApk != null) {
                 "已下载 v${release.versionName}，请先允许本应用安装未知应用，" +
                     "再点「检查更新」直接安装"
             } else {
@@ -799,9 +854,9 @@ class MainActivity : Activity() {
             installDownloadedApk(release.tagName, release.versionName, cachedApk)
             return
         }
-        binding.updateProgress.visibility = android.view.View.VISIBLE
-        binding.updateProgress.progress = 0
-        binding.updateStatus.text = "正在下载新版 ${release.tagName}…"
+        updateBinding?.updateProgress?.visibility = android.view.View.VISIBLE
+        updateBinding?.updateProgress?.progress = 0
+        updateBinding?.updateStatus?.text = "正在下载新版 ${release.tagName}…"
         Thread {
             try {
                 var lastPercent = -1
@@ -815,12 +870,12 @@ class MainActivity : Activity() {
                         lastPercent = percent
                         runOnUiThread {
                             if (percent >= 0) {
-                                binding.updateProgress.isIndeterminate = false
-                                binding.updateProgress.progress = percent
-                                binding.updateStatus.text = "正在下载新版 ${release.tagName}… $percent%"
+                                updateBinding?.updateProgress?.isIndeterminate = false
+                                updateBinding?.updateProgress?.progress = percent
+                                updateBinding?.updateStatus?.text = "正在下载新版 ${release.tagName}… $percent%"
                             } else {
-                                binding.updateProgress.isIndeterminate = true
-                                binding.updateStatus.text =
+                                updateBinding?.updateProgress?.isIndeterminate = true
+                                updateBinding?.updateStatus?.text =
                                     "正在下载新版 ${release.tagName}… 已下载 ${downloaded / 1024} KB"
                             }
                         }
@@ -833,7 +888,7 @@ class MainActivity : Activity() {
                 val message = e.message ?: "下载失败"
                 runOnUiThread {
                     finishUpdateFlow()
-                    binding.updateStatus.text = message
+                    updateBinding?.updateStatus?.text = message
                     toast(message)
                 }
             }
@@ -850,7 +905,7 @@ class MainActivity : Activity() {
     private fun installDownloadedApk(tagName: String, versionName: String, apk: File) {
         if (!packageManager.canRequestPackageInstalls()) {
             finishUpdateFlow()
-            binding.updateStatus.text =
+            updateBinding?.updateStatus?.text =
                 "已下载 v$versionName，请先允许本应用安装未知应用，" +
                     "再点「检查更新」直接安装"
             AlertDialog.Builder(this)
@@ -865,7 +920,7 @@ class MainActivity : Activity() {
                 .show()
             return
         }
-        binding.updateStatus.text = "已下载 v$versionName，正在准备安装…"
+        updateBinding?.updateStatus?.text = "已下载 v$versionName，正在准备安装…"
         Thread {
             val verifyError = AppUpdater.verifyApk(this, apk)
             val sameSignature = if (verifyError == null) {
@@ -882,21 +937,21 @@ class MainActivity : Activity() {
                 finishUpdateFlow()
                 when {
                     verifyError != null -> {
-                        binding.updateStatus.text = verifyError
+                        updateBinding?.updateStatus?.text = verifyError
                         toast(verifyError)
                     }
                     sameSignature == false -> {
-                        binding.updateStatus.text =
+                        updateBinding?.updateStatus?.text =
                             "签名不一致：需卸载旧版后重装 v$versionName"
                         showSignatureConflictDialog(apk, versionName)
                     }
                     installError == null -> {
-                        binding.updateStatus.text =
+                        updateBinding?.updateStatus?.text =
                             "已下载 v$versionName，请在系统弹窗中确认安装"
                         appendStatus("新版 $tagName 已下载，等待系统安装确认")
                     }
                     else -> {
-                        binding.updateStatus.text =
+                        updateBinding?.updateStatus?.text =
                             "$installError（更新包已保留，点「检查更新」可直接重试安装）"
                         toast(installError)
                     }
@@ -907,9 +962,10 @@ class MainActivity : Activity() {
 
     private fun finishUpdateFlow() {
         updateInProgress = false
-        binding.checkUpdateButton.isEnabled = true
-        binding.updateProgress.visibility = android.view.View.GONE
-        binding.updateProgress.isIndeterminate = false
+        if (updateBinding == null) return
+        updateBinding?.checkUpdateButton?.isEnabled = true
+        updateBinding?.updateProgress?.visibility = android.view.View.GONE
+        updateBinding?.updateProgress?.isIndeterminate = false
     }
 
     private fun openInstallPermissionSettings() {
@@ -959,7 +1015,7 @@ class MainActivity : Activity() {
                     "录制层会拦截触摸只做记录，不会传到目标应用（同类录制器通病）；" +
                     "停止录制并保存后，点播放才会按轨迹和间隔回放。\n\n" +
                     "8. 怎么更新到新版？\n" +
-                    "主界面「应用更新」点「检查更新」，有新版会下载并弹系统安装确认。" +
+                    "主界面右上角三点菜单点「应用更新」，再点「检查更新」，有新版会下载并弹系统安装确认。" +
                     "首次更新需按提示允许本应用「安装未知应用」。更新走系统会话安装，" +
                     "不会触发受限设置，脚本数据保留。下载好的更新包会保留，" +
                     "退出安装或安装失败后再点「检查更新」直接安装、不用重新下载；" +
@@ -1205,11 +1261,11 @@ class MainActivity : Activity() {
             log.delete(0, idx + 1)
             lines--
         }
-        binding.statusText.text = log.toString()
+        logBinding?.statusText?.text = log.toString()
         // 只滚日志区内部，不用 fullScroll(FOCUS_DOWN)：那会抢焦点，
         // 导致外层整页跟着滚到最下方（开关悬浮时钟时页面弹到底）。
-        binding.statusScroll.post {
-            binding.statusScroll.scrollTo(0, binding.statusText.bottom)
+        logBinding?.statusScroll?.post {
+            logBinding?.statusScroll?.scrollTo(0, logBinding?.statusText?.bottom ?: 0)
         }
     }
 
@@ -1252,6 +1308,8 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         countdownHandler.removeCallbacks(countdownRunnable)
+        updateDialog?.dismiss()
+        logDialog?.dismiss()
         if (receiverRegistered) {
             unregisterReceiver(statusReceiver)
             receiverRegistered = false

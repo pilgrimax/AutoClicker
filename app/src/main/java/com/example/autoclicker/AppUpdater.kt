@@ -21,7 +21,7 @@ import java.util.zip.ZipFile
  * 应用内更新：检查 GitHub 仓库 pilgrimax/AutoClicker 的最新 Release，
  * 有新版时下载 APK 附件，并通过 PackageInstaller 会话安装。
  *
- * 走系统会话安装（与 SAI 等安装器相同路径），更新后的应用不会被打上
+ * 走系统会话安装，更新后的应用不会被打上
  * 「受限设置」标记，辅助功能等敏感权限可继续开启。
  *
  * 发布约定（见 README「发布新版」）：
