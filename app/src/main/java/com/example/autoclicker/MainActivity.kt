@@ -63,6 +63,8 @@ class MainActivity : Activity() {
     private var receiverRegistered = false
     // 应用内更新进行中（检查或下载）时防重复点击
     private var updateInProgress = false
+    // 已下载完成、等待安装的更新包；此时「检查更新」按钮显示为「继续安装」
+    private var pendingCachedUpdate: AppUpdater.CachedUpdate? = null
 
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -87,9 +89,20 @@ class MainActivity : Activity() {
         registerStatusReceiver()
         handleInstallResultIntent(intent)
         handleMenuIntent(intent)
-        // 每次打开软件静默检查；仅发现新版时弹出提醒，已是最新版或检查失败不打扰。
+        // 每次打开软件先查已下载完成但未安装的更新包：有则弹出「继续安装」，不重复下载；
+        // 没有缓存再静默联网检查，仅发现新版时弹窗提醒，已是最新版或失败不打扰。
         if (savedInstanceState == null && !intent.hasExtra(EXTRA_OPEN_MENU)) {
-            checkForUpdate(showProgressDialog = false)
+            Thread {
+                val cached = AppUpdater.findCachedUpdate(this)
+                runOnUiThread {
+                    if (updateDialog?.isShowing == true || updateInProgress) return@runOnUiThread
+                    if (cached != null) {
+                        showUpdateDialog(cached)
+                    } else {
+                        checkForUpdate(showProgressDialog = false)
+                    }
+                }
+            }.start()
         }
     }
 
@@ -241,19 +254,51 @@ class MainActivity : Activity() {
         MenuHelper.showMoreMenu(this, anchor, ::showUpdateDialog, ::showLogDialog)
     }
 
-    private fun showUpdateDialog() {
+    private fun showUpdateDialog(cached: AppUpdater.CachedUpdate? = null) {
         if (updateDialog?.isShowing == true) return
         val dialogBinding = DialogUpdateBinding.inflate(layoutInflater)
         updateBinding = dialogBinding
         dialogBinding.versionText.text = "当前版本：${AppUpdater.currentVersionName(this)}"
-        dialogBinding.checkUpdateButton.setOnClickListener { checkForUpdate() }
+        dialogBinding.checkUpdateButton.setOnClickListener {
+            val pending = pendingCachedUpdate
+            if (pending != null) {
+                continueInstall(pending)
+            } else {
+                checkForUpdate()
+            }
+        }
         updateDialog = AlertDialog.Builder(this)
             .setView(dialogBinding.root)
             .setPositiveButton("关闭", null)
             .create()
             .also { it.setOnDismissListener { updateBinding = null; updateDialog = null } }
         updateDialog?.show()
-        showCachedUpdateStatus()
+        if (cached != null) {
+            applyCachedUpdate(cached)
+        } else {
+            showCachedUpdateStatus()
+        }
+    }
+
+    /** 把「检查更新」按钮切换为「继续安装」，并展示已下载版本提示。 */
+    private fun applyCachedUpdate(cached: AppUpdater.CachedUpdate) {
+        pendingCachedUpdate = cached
+        updateBinding?.checkUpdateButton?.text = "继续安装"
+        updateBinding?.updateStatus?.text =
+            "已下载 v${cached.versionName}，点击「继续安装」直接安装，不用重新下载"
+    }
+
+    /** 已有下载完成的更新包时，直接校验并发起安装，不联网、不重复下载。 */
+    private fun continueInstall(cached: AppUpdater.CachedUpdate) {
+        if (updateInProgress) return
+        if (!cached.file.isFile) {
+            setUpdateAction(null)
+            showCachedUpdateStatus()
+            return
+        }
+        updateInProgress = true
+        updateBinding?.checkUpdateButton?.isEnabled = false
+        installDownloadedApk("v${cached.versionName}", cached.versionName, cached.file)
     }
 
     private fun showLogDialog() {
@@ -599,18 +644,25 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
+    /** 同步按钮文案与待安装缓存：有缓存显示「继续安装」，否则显示「检查更新」。 */
+    private fun setUpdateAction(cached: AppUpdater.CachedUpdate?) {
+        pendingCachedUpdate = cached
+        updateBinding?.checkUpdateButton?.text = if (cached == null) "检查更新" else "继续安装"
+    }
+
     /**
-     * 启动时若已有下载好的新版更新包（上次退出安装/安装失败留下的），
-     * 状态行直接提示可安装；点「检查更新」会复用该包、不重新下载。
+     * 打开更新弹窗时若已有下载好的新版更新包（上次退出安装/安装失败留下的），
+     * 按钮直接变为「继续安装」，点一下即安装，不用重新下载。
      */
     private fun showCachedUpdateStatus() {
         Thread {
             val cached = AppUpdater.findCachedUpdate(this)
-            if (cached != null) {
-                runOnUiThread {
-                    if (!updateInProgress) {
-                        updateBinding?.updateStatus?.text =
-                            "已下载 v${cached.versionName}，点击「检查更新」即可安装（不用重新下载）"
+            runOnUiThread {
+                if (!updateInProgress && updateDialog?.isShowing == true) {
+                    if (cached != null) {
+                        applyCachedUpdate(cached)
+                    } else {
+                        setUpdateAction(null)
                     }
                 }
             }
@@ -772,7 +824,7 @@ class MainActivity : Activity() {
         }
         val notes = release.notes.take(500)
         val cancelStatus = if (cachedApk != null) {
-            "已下载 v${release.versionName}，点击「检查更新」即可安装（不用重新下载）"
+            "已下载 v${release.versionName}，点击「继续安装」直接安装（不用重新下载）"
         } else {
             "已取消更新（新版 ${release.tagName} 可用）"
         }
@@ -786,14 +838,14 @@ class MainActivity : Activity() {
             .setMessage(
                 "当前版本 ${AppUpdater.currentVersionName(this)}，新版 ${release.versionName}$sizeText。" +
                     if (cachedApk != null) {
-                        "\n\n该版本更新包已下载，点「直接安装」即可，不用重新下载。"
+                        "\n\n该版本更新包已下载，点「继续安装」即可，不用重新下载。"
                     } else {
                         ""
                     } +
                     if (notes.isNotBlank()) "\n\n更新说明：\n$notes" else ""
             )
             .setPositiveButton(
-                if (cachedApk != null) "直接安装" else "下载并安装"
+                if (cachedApk != null) "继续安装" else "下载并安装"
             ) { _, _ -> downloadAndInstall(release, cachedApk) }
             .setNegativeButton("取消") { _, _ ->
                 finishUpdateFlow()
@@ -814,18 +866,14 @@ class MainActivity : Activity() {
                 "检查更新失败，但本地已有下载好的 v${cached.versionName} 更新包，" +
                     "可直接安装，不用重新下载。"
             )
-            .setPositiveButton("直接安装") { _, _ ->
-                installDownloadedApk("v${cached.versionName}", cached.versionName, cached.file)
-            }
+            .setPositiveButton("继续安装") { _, _ -> continueInstall(cached) }
             .setNegativeButton("取消") { _, _ ->
                 finishUpdateFlow()
-                updateBinding?.updateStatus?.text =
-                    "已下载 v${cached.versionName}，点击「检查更新」即可安装（不用重新下载）"
+                applyCachedUpdate(cached)
             }
             .setOnCancelListener {
                 finishUpdateFlow()
-                updateBinding?.updateStatus?.text =
-                    "已下载 v${cached.versionName}，点击「检查更新」即可安装（不用重新下载）"
+                applyCachedUpdate(cached)
             }
             .show()
     }
@@ -839,7 +887,7 @@ class MainActivity : Activity() {
             finishUpdateFlow()
             updateBinding?.updateStatus?.text = if (cachedApk != null) {
                 "已下载 v${release.versionName}，请先允许本应用安装未知应用，" +
-                    "再点「检查更新」直接安装"
+                    "再点「继续安装」直接安装"
             } else {
                 "请先允许本应用安装未知应用，再点「检查更新」下载新版"
             }
@@ -847,7 +895,11 @@ class MainActivity : Activity() {
                 .setTitle("需要安装权限")
                 .setMessage(
                     "应用内更新需要允许「任务自动点击器」安装未知应用。" +
-                        "点「去设置」打开系统页面并开启，回来再点「检查更新」即可。"
+                        if (cachedApk != null) {
+                            "点「去设置」打开系统页面并开启，回来再点「继续安装」即可，不用重新下载。"
+                        } else {
+                            "点「去设置」打开系统页面并开启，回来再点「检查更新」即可。"
+                        }
                 )
                 .setPositiveButton("去设置") { _, _ -> openInstallPermissionSettings() }
                 .setNegativeButton("取消", null)
@@ -905,19 +957,20 @@ class MainActivity : Activity() {
      * 先校验包名/版本，再比对签名——签名不一致时弹窗引导卸载旧版，
      * 不白白发起必失败的覆盖安装；同签名才发起会话安装。
      * 安装未完成（退出系统安装界面/失败）时更新包保留在应用目录，
-     * 再点「检查更新」直接复用。
+     * 按钮变为「继续安装」，点一下即可直接复用安装。
      */
     private fun installDownloadedApk(tagName: String, versionName: String, apk: File) {
         if (!packageManager.canRequestPackageInstalls()) {
             finishUpdateFlow()
+            applyCachedUpdate(AppUpdater.CachedUpdate(versionName, apk))
             updateBinding?.updateStatus?.text =
                 "已下载 v$versionName，请先允许本应用安装未知应用，" +
-                    "再点「检查更新」直接安装"
+                    "再点「继续安装」直接安装"
             AlertDialog.Builder(this)
                 .setTitle("需要安装权限")
                 .setMessage(
                     "应用内更新需要允许「任务自动点击器」安装未知应用。" +
-                        "更新包已下载保留，点「去设置」开启后回来再点「检查更新」" +
+                        "更新包已下载保留，点「去设置」开启后回来再点「继续安装」" +
                         "即可直接安装，不用重新下载。"
                 )
                 .setPositiveButton("去设置") { _, _ -> openInstallPermissionSettings() }
@@ -925,6 +978,7 @@ class MainActivity : Activity() {
                 .show()
             return
         }
+        updateBinding?.checkUpdateButton?.isEnabled = false
         updateBinding?.updateStatus?.text = "已下载 v$versionName，正在准备安装…"
         Thread {
             val verifyError = AppUpdater.verifyApk(this, apk)
@@ -940,6 +994,9 @@ class MainActivity : Activity() {
             }
             runOnUiThread {
                 finishUpdateFlow()
+                if (apk.isFile) {
+                    applyCachedUpdate(AppUpdater.CachedUpdate(versionName, apk))
+                }
                 when {
                     verifyError != null -> {
                         updateBinding?.updateStatus?.text = verifyError
@@ -957,7 +1014,7 @@ class MainActivity : Activity() {
                     }
                     else -> {
                         updateBinding?.updateStatus?.text =
-                            "$installError（更新包已保留，点「检查更新」可直接重试安装）"
+                            "$installError（更新包已保留，点「继续安装」可直接重试安装）"
                         toast(installError)
                     }
                 }
@@ -967,6 +1024,7 @@ class MainActivity : Activity() {
 
     private fun finishUpdateFlow() {
         updateInProgress = false
+        setUpdateAction(null)
         if (updateBinding == null) return
         updateBinding?.checkUpdateButton?.isEnabled = true
         updateBinding?.updateProgress?.visibility = android.view.View.GONE
