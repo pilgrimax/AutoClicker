@@ -23,8 +23,8 @@ import kotlin.math.roundToInt
 
 /**
  * 悬浮层管理（1.2 起按常见点击器的交互结构）：
- * 1. 左侧竖排半透明工具条：播放/暂停、+ 添加点位、− 删除点位、齿轮设置、
- *    显示/隐藏标记、移动（拖动工具条）、× 关闭。
+ * 1. 左侧竖排半透明工具条：开始/停止、+ 添加点位、− 删除点位、齿轮设置、
+ *    显示/隐藏标记、移动（拖动工具条）、× 关闭（仅连点器停止时可关）。
  * 2. 编号十字准星标记：每个步骤一个，可拖动到目标位置，松手保存坐标；
  *    任务运行期间标记变为不可触摸，避免挡住自动点击手势。
  *    长按准星弹出悬浮菜单，可隐藏/恢复/删除单个点位（1.7.5 新增），
@@ -241,7 +241,7 @@ object OverlayController {
             UiStyle.iconButton(app, iconRes, desc, sizeDp = btnSize,
                 iconPaddingDp = btnSize / 4)
 
-        val play = toolButton(R.drawable.ic_play, "开始/暂停")
+        val play = toolButton(R.drawable.ic_play, "开始连点器")
         val add = toolButton(R.drawable.ic_plus, "添加功能（点击/滑动/双击/长按/按键）")
         // 皮肤主题色同时作用于加号按钮，切换皮肤一眼可见
         add.setColorFilter(Prefs.getThemeColor(app))
@@ -317,21 +317,24 @@ object OverlayController {
         }
     }
 
-    /** 工具条 × 关闭：运行中先停连点器再关窗，绝不留下无法停止的任务。 */
+    /**
+     * 工具条 × 关闭（1.8.7）：连点器运行中不允许关窗，提示「请先停止连点器」；
+     * 只有连点器处于停止状态时才允许关闭悬浮窗。运行时按钮已是「停止」按钮，
+     * 用户先点它停止连点器，再点 × 关窗，保证工作中停止入口一直在。
+     */
     private fun requestHideToolbar() {
-        val context = appContext
+        val context = appContext ?: return
         if (AutoClickAccessibilityService.instance?.isRunning == true) {
-            hideToolbar()
-            toast(context ?: return, "已停止连点器并关闭悬浮窗")
-        } else {
-            hideToolbar()
+            toast(context, "请先停止连点器")
+            return
         }
+        hideToolbar()
     }
 
-    /** 关闭工具条并一并隐藏标记；无论从哪条路径关闭，都先停止运行中的连点器任务。 */
+    /** 关闭工具条并一并隐藏标记；保险起见若仍有运行中的连点器任务先停止。 */
     fun hideToolbar() {
-        // 关键修复（1.8.6）：关闭浮窗与停止任务强绑定。此前点 × 只移除
-        // 浮窗不停止辅助功能任务，导致连点器仍在跑却再无停止入口。
+        // 兜底（1.8.6）：内部切换/重建等路径调用时若仍有任务在跑，先停任务，
+        // 绝不留「浮窗没了、连点器还在跑」；用户点 × 的路径已由 requestHideToolbar 拦截提示。
         AutoClickAccessibilityService.instance?.let { service ->
             if (service.isRunning) service.stopTask(notify = true)
         }
@@ -612,10 +615,15 @@ object OverlayController {
         syncHideButton()
     }
 
+    /**
+     * 连点器运行时把工具条首个按钮变成「停止」按钮（ic_stop + 红色），
+     * 停止时恢复为「开始」按钮（ic_play + 主题色）；点击行为见 onPlayClicked。
+     */
     private fun applyPlayState(running: Boolean) {
         playButton?.setImageResource(
-            if (running) R.drawable.ic_pause else R.drawable.ic_play
+            if (running) R.drawable.ic_stop else R.drawable.ic_play
         )
+        playButton?.contentDescription = if (running) "停止连点器" else "开始连点器"
         val theme = appContext?.let { Prefs.getThemeColor(it) } ?: UiStyle.PRIMARY_DARK
         playButton?.setColorFilter(if (running) UiStyle.DANGER else theme)
     }
