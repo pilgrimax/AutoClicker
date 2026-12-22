@@ -52,12 +52,32 @@ object OverlayController {
     /** 工具条显示/隐藏变化时回调（主界面同步「启动/关闭」按钮）。 */
     var onToolbarVisibilityChanged: ((Boolean) -> Unit)? = null
 
+    /**
+     * 工具条是否「真正挂在屏幕上」。不能用 toolbarView != null 判断：
+     * 系统回收悬浮窗或权限被收回后，View 引用仍在但已脱离 WindowManager，
+     * 看起来有浮窗实际点不到，任务却还在跑（1.8.6 修复）。
+     */
     val isToolbarShowing: Boolean
-        get() = toolbarView != null
+        get() {
+            val view = toolbarView
+            if (view == null) return false
+            if (!view.isAttachedToWindow) {
+                clearToolbarRefs()
+                return false
+            }
+            return true
+        }
 
     // 兼容旧调用名
     val isControlShowing: Boolean
         get() = isToolbarShowing
+
+    private fun clearToolbarRefs() {
+        toolbarView = null
+        toolbarParams = null
+        playButton = null
+        hideButton = null
+    }
 
     fun canDrawOverlays(context: Context): Boolean =
         Settings.canDrawOverlays(context)
@@ -171,9 +191,24 @@ object OverlayController {
     // ---------- 竖排悬浮工具条 ----------
 
     /** 显示工具条并刷新标记。无权限或添加失败返回 false，调用方负责提示。 */
-    fun showToolbar(context: Context): Boolean {
+    fun showToolbar(context: Context): Boolean =
+        showToolbar(context, stopRecorderPlayback = true)
+
+    /**
+     * 运行期守护用：只在工具条确实不在时重建，且不去停止录制器回放，
+     * 避免自愈连点器浮窗时把当前连点器任务自己停掉。
+     */
+    fun ensureToolbar(context: Context): Boolean {
+        // 已真实挂载时零开销返回，避免每秒重建准星打断拖动
+        if (isToolbarShowing) return true
+        return showToolbar(context, stopRecorderPlayback = false)
+    }
+
+    private fun showToolbar(context: Context, stopRecorderPlayback: Boolean): Boolean {
+        // 先清理已脱离窗口的陈旧引用，否则会误以为工具条已显示
+        if (!isToolbarShowing) clearToolbarRefs()
         // 与录制悬浮窗互斥，避免两套标记/窗口互相干扰
-        if (RecorderController.isPanelShowing) {
+        if (stopRecorderPlayback && RecorderController.isPanelShowing) {
             RecorderController.hidePanel()
         }
         if (toolbarView != null) {
@@ -221,7 +256,7 @@ object OverlayController {
         remove.setOnClickListener { onRemovePointClicked() }
         gear.setOnClickListener { onGearClicked() }
         hide.setOnClickListener { onHideClicked() }
-        close.setOnClickListener { hideToolbar() }
+        close.setOnClickListener { requestHideToolbar() }
         move.setOnTouchListener(DragListener(wm, bar, params))
 
         bar.addView(play)
@@ -252,7 +287,8 @@ object OverlayController {
      * （保留拖动位置），控件大小/准星大小/皮肤立刻可见，不用重启连点器。
      */
     fun applyCustomUi(context: Context) {
-        if (toolbarView == null) {
+        val wasRunning = AutoClickAccessibilityService.instance?.isRunning == true
+        if (!isToolbarShowing) {
             refreshMarkers(context)
             return
         }
@@ -262,11 +298,9 @@ object OverlayController {
             windowManager?.removeView(toolbarView)
         } catch (_: Exception) {
         }
-        toolbarView = null
-        toolbarParams = null
-        playButton = null
-        hideButton = null
-        if (showToolbar(context) && oldX != null && oldY != null) {
+        clearToolbarRefs()
+        val rebuilt = showToolbar(context)
+        if (rebuilt && oldX != null && oldY != null) {
             toolbarParams?.let { params ->
                 params.x = oldX
                 params.y = oldY
@@ -276,10 +310,31 @@ object OverlayController {
                 }
             }
         }
+        // 原地重建失败时不能留下「浮窗没了、连点器还在跑」，直接停任务
+        if (!rebuilt && wasRunning) {
+            AutoClickAccessibilityService.instance?.stopTask(notify = true)
+            toast(context, "悬浮窗重建失败，已停止连点器")
+        }
     }
 
-    /** 关闭工具条并一并隐藏标记（主界面「启动」按钮回到未启动状态）。 */
+    /** 工具条 × 关闭：运行中先停连点器再关窗，绝不留下无法停止的任务。 */
+    private fun requestHideToolbar() {
+        val context = appContext
+        if (AutoClickAccessibilityService.instance?.isRunning == true) {
+            hideToolbar()
+            toast(context ?: return, "已停止连点器并关闭悬浮窗")
+        } else {
+            hideToolbar()
+        }
+    }
+
+    /** 关闭工具条并一并隐藏标记；无论从哪条路径关闭，都先停止运行中的连点器任务。 */
     fun hideToolbar() {
+        // 关键修复（1.8.6）：关闭浮窗与停止任务强绑定。此前点 × 只移除
+        // 浮窗不停止辅助功能任务，导致连点器仍在跑却再无停止入口。
+        AutoClickAccessibilityService.instance?.let { service ->
+            if (service.isRunning) service.stopTask(notify = true)
+        }
         val view = toolbarView
         if (view != null) {
             try {
@@ -288,10 +343,7 @@ object OverlayController {
                 // 已被系统移除时忽略
             }
         }
-        toolbarView = null
-        toolbarParams = null
-        playButton = null
-        hideButton = null
+        clearToolbarRefs()
         dismissStepMenu()
         hideMarkers()
         onToolbarVisibilityChanged?.invoke(false)

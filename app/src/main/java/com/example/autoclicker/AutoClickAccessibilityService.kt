@@ -13,6 +13,7 @@ import android.graphics.Path
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
+import android.widget.Toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +46,14 @@ class AutoClickAccessibilityService : AccessibilityService() {
     // 每次 start/stop 自增，防止旧任务的 finally 覆盖新任务的悬浮窗状态
     @Volatile
     private var taskGeneration = 0
+
+    // 当前任务类型 + 运行期守护协程（1.8.6）：任务在跑期间周期性确认
+    // 可停止的悬浮窗真实存在，丢失则重建，重建不了就立即停任务，
+    // 从根上杜绝「浮窗关了但任务还在跑、无法停止」。
+    private enum class ActiveTaskKind { NONE, CLICKER, SCRIPT }
+    @Volatile
+    private var activeTaskKind = ActiveTaskKind.NONE
+    private var guardJob: Job? = null
 
     // ---- 录制脚本回放状态（手动停止后返回起始位置用，均在主线程访问）----
     // 当前脚本的通用设置；点击器任务运行时为 null
@@ -159,6 +168,8 @@ class AutoClickAccessibilityService : AccessibilityService() {
         clearScriptState()
         val generation = ++taskGeneration
         running = true
+        activeTaskKind = ActiveTaskKind.CLICKER
+        startGuard()
         val hiddenCount = config.steps.size - activeSteps.size
         sendStatus(
             "任务开始，共 ${activeSteps.size} 个步骤" +
@@ -221,6 +232,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
             } finally {
                 if (generation == taskGeneration) {
                     running = false
+                    stopGuard()
                     OverlayController.updateTaskStatus(null, running = false)
                     RecorderController.updateTaskStatus(null, running = false)
                 }
@@ -250,6 +262,8 @@ class AutoClickAccessibilityService : AccessibilityService() {
         // 回放前先移除录制窗/捕获层/标记，只留停止按钮：
         // 可触摸悬浮层会接收注入手势，目标应用收不到
         RecorderController.enterPlaybackMode(this)
+        activeTaskKind = ActiveTaskKind.SCRIPT
+        startGuard()
         sendStatus("脚本「${script.name}」开始，共 ${script.actions.size} 个动作")
 
         taskJob = scope.launch {
@@ -369,6 +383,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
                         } finally {
                             if (generation == taskGeneration) {
                                 running = false
+                                stopGuard()
                                 returningToStart = false
                                 stopReturnRequested = false
                                 clearScriptState()
@@ -389,6 +404,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
                         sendStatus("已返回起始位置，任务已停止")
                     }
                     running = false
+                    stopGuard()
                     stopReturnRequested = false
                     clearScriptState()
                     OverlayController.updateTaskStatus(null, running = false)
@@ -473,6 +489,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
             // 返回阶段再点停止：强制停止，不再继续返回
             taskGeneration++
             running = false
+            stopGuard()
             clearScriptState()
             taskJob?.cancel()
             taskJob = null
@@ -499,6 +516,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
         }
         taskGeneration++
         running = false
+        stopGuard()
         clearScriptState()
         taskJob?.cancel()
         taskJob = null
@@ -507,6 +525,44 @@ class AutoClickAccessibilityService : AccessibilityService() {
         if (notify) {
             sendStatus("任务已停止")
         }
+    }
+
+    /**
+     * 运行期守护（1.8.6）：任务在跑期间每秒确认「可停止的悬浮窗」真实
+     * 挂在屏幕上——连点器看工具条，脚本回放看底部停止按钮。若被系统
+     * 回收或权限收回而消失，先尝试重建；重建失败就立即停止任务，
+     * 保证绝不会出现「浮窗没了、连点器/回放还在跑、无法停止」。
+     */
+    private fun startGuard() {
+        stopGuard()
+        guardJob = scope.launch {
+            while (isActive && running) {
+                delay(GUARD_INTERVAL_MS)
+                if (!running || !isActive) break
+                val controlAlive = when (activeTaskKind) {
+                    ActiveTaskKind.CLICKER ->
+                        OverlayController.ensureToolbar(this@AutoClickAccessibilityService)
+                    ActiveTaskKind.SCRIPT ->
+                        RecorderController.ensureStopButton(this@AutoClickAccessibilityService)
+                    ActiveTaskKind.NONE -> true
+                }
+                if (!controlAlive) {
+                    stopTask(notify = true)
+                    Toast.makeText(
+                        this@AutoClickAccessibilityService,
+                        "悬浮窗已丢失且无法恢复，任务已自动停止，请检查悬浮窗权限",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    break
+                }
+            }
+        }
+    }
+
+    private fun stopGuard() {
+        guardJob?.cancel()
+        guardJob = null
+        activeTaskKind = ActiveTaskKind.NONE
     }
 
     /** 按点位类型执行（1.7.6）：点击/滑动/双击/长按/长按10秒/主页/返回/通知栏。 */
@@ -795,6 +851,8 @@ class AutoClickAccessibilityService : AccessibilityService() {
         private const val MAX_CLICK_DURATION_MS = 10_000L
         // 手势回调超时余量：时长之外再等这么久没回调按失败继续
         private const val GESTURE_CALLBACK_TIMEOUT_MS = 3_000L
+        // 运行期守护检查间隔：确认可停止悬浮窗仍在
+        private const val GUARD_INTERVAL_MS = 1_000L
 
         @Volatile
         var instance: AutoClickAccessibilityService? = null

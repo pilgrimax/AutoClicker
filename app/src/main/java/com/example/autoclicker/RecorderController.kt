@@ -89,7 +89,28 @@ object RecorderController {
     var onScriptSaved: ((RecordScript) -> Unit)? = null
 
     val isPanelShowing: Boolean
-        get() = panelView != null
+        get() {
+            val view = panelView
+            if (view == null) return false
+            if (!view.isAttachedToWindow) {
+                panelView = null
+                panelParams = null
+                return false
+            }
+            return true
+        }
+
+    /** 回放「停止」按钮是否真正挂在屏幕上。 */
+    val isStopButtonShowing: Boolean
+        get() {
+            val view = stopButtonView
+            if (view == null) return false
+            if (!view.isAttachedToWindow) {
+                stopButtonView = null
+                return false
+            }
+            return true
+        }
 
     val isRecording: Boolean
         get() = recording
@@ -215,7 +236,7 @@ object RecorderController {
         // 与点击器工具条互斥，避免两套标记/窗口互相干扰
         OverlayController.hideToolbar()
         if (playbackActive) exitPlaybackMode()
-        if (panelView != null) {
+        if (isPanelShowing) {
             // 切换脚本前把未保存改动落盘，避免丢失
             if (dirty) {
                 script?.let {
@@ -594,6 +615,8 @@ object RecorderController {
     }
 
     private fun stopRecording(save: Boolean) {
+        // 先把状态置停，避免 removeView 触发 onDetachedFromWindow 时误判为异常脱离
+        recording = false
         val view = captureView
         if (view != null) {
             try {
@@ -604,7 +627,6 @@ object RecorderController {
         }
         captureView = null
         captureParams = null
-        recording = false
         if (save) {
             val count = script?.actions?.size ?: 0
             refreshPanel("录制结束，共 $count 个动作，已自动保存")
@@ -867,27 +889,41 @@ object RecorderController {
         playbackActive = true
         // 停止按钮每次重建，保证它确实挂在屏幕上（旧引用可能已被移除）
         removeStopButton()
-        if (canDrawOverlays(app)) {
-            val button = Button(app).apply {
-                text = "停止"
-                textSize = 16f
-                setTextColor(UiStyle.WHITE)
-                setBackgroundResource(R.drawable.btn_red)
-                contentDescription = "停止脚本回放"
-                setOnClickListener {
-                    AutoClickAccessibilityService.instance?.stopTask()
-                }
+        ensureStopButton(app)
+    }
+
+    /**
+     * 回放期间确保底部「停止」按钮真实挂在屏幕上（1.8.6）。
+     * 若被系统回收或权限收回导致按钮消失，会重建；重建失败返回 false，
+     * 由服务层守护直接停止回放，杜绝「没有停止按钮却一直在回放」。
+     */
+    fun ensureStopButton(context: Context): Boolean {
+        if (!playbackActive) return false
+        if (isStopButtonShowing) return true
+        removeStopButton()
+        val wm = ensureWindowManager(context)
+        val app = appContext ?: context.applicationContext
+        if (!canDrawOverlays(app)) return false
+        val button = Button(app).apply {
+            text = "停止"
+            textSize = 16f
+            setTextColor(UiStyle.WHITE)
+            setBackgroundResource(R.drawable.btn_red)
+            contentDescription = "停止脚本回放"
+            setOnClickListener {
+                AutoClickAccessibilityService.instance?.stopTask()
             }
-            val params = overlayParams(dp(app, 120), dp(app, 52)).apply {
-                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                y = dp(app, 48)
-            }
-            try {
-                wm.addView(button, params)
-                stopButtonView = button
-            } catch (_: Exception) {
-                // 无悬浮窗权限时靠应用内/通知停止，不挡回放
-            }
+        }
+        val params = overlayParams(dp(app, 120), dp(app, 52)).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = dp(app, 48)
+        }
+        return try {
+            wm.addView(button, params)
+            stopButtonView = button
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -900,7 +936,7 @@ object RecorderController {
      */
     fun exitPlaybackMode() {
         if (AutoClickAccessibilityService.instance?.isRunning == true) return
-        if (!playbackActive && stopButtonView == null) return
+        if (!playbackActive && !isStopButtonShowing) return
         playbackActive = false
         removeStopButton()
         val wm = windowManager
@@ -1399,6 +1435,24 @@ object RecorderController {
         private var maxDisplacement = 0f
         private val currentPoints = mutableListOf<ScriptPoint>()
         private var tracking = false
+
+        /**
+         * 捕获层被系统回收/权限收回而异常脱离时（1.8.6）：
+         * 立刻结束录制并恢复录制窗，避免全屏层残留吞掉触摸、
+         * 或录制状态仍在却找不到停止入口。正常 stopRecording 会先把
+         * recording 置 false，故不会误触发。
+         */
+        override fun onDetachedFromWindow() {
+            super.onDetachedFromWindow()
+            if (!recording) return
+            stopRecording(save = true)
+            val ctx = appContext
+            val current = script
+            if (ctx != null && current != null && canDrawOverlays(ctx)) {
+                showPanel(ctx, current)
+                toast(ctx, "录制层被系统移除，已保存动作并恢复录制窗")
+            }
+        }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
