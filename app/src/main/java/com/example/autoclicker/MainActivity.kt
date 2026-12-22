@@ -98,8 +98,8 @@ class MainActivity : Activity() {
         registerStatusReceiver()
         handleInstallResultIntent(intent)
         handleMenuIntent(intent)
-        // 每次打开软件直接检查仓库最新 Release：有更高版本就直接更新最新版、
-        // 跳过中间版本；最新版更新包已下载则复用不重复下载。已是最新版或失败不打扰。
+        // 每次打开软件检查仓库最新 Release：有更高版本先提醒，用户确认后直达最新版、
+        // 跳过中间版本；已下载的同版本包复用不重复下载。已是最新版不打扰。
         if (savedInstanceState == null && !intent.hasExtra(EXTRA_OPEN_MENU)) {
             checkForUpdate(showProgressDialog = false)
         }
@@ -835,6 +835,7 @@ class MainActivity : Activity() {
                         // 检查失败但本地已有下载好的新版时，直接提供安装
                         val cached = cachedUpdate
                         if (cached != null) {
+                            finishUpdateFlow()
                             if (!showProgressDialog) showUpdateDialog()
                             updateBinding?.updateStatus?.text =
                                 "已下载 v${cached.versionName}，点击安装（不用重新下载）"
@@ -846,17 +847,48 @@ class MainActivity : Activity() {
                         }
                     }
                     is AppUpdater.CheckResult.UpdateAvailable -> {
-                        // 有新版直接更新到仓库最新 Release，跳过中间所有版本，
-                        // 不弹「发现新版」确认框；同版本更新包已下载则直接复用。
-                        // 系统安装确认弹窗由 Android 强制，仍需用户点确认。
-                        if (!showProgressDialog) showUpdateDialog()
-                        updateBinding?.updateStatus?.text =
-                            "发现最新版 ${result.release.tagName}，正在直接更新…"
-                        downloadAndInstall(result.release, cachedApk)
+                        // 始终直达仓库最新 Release，但下载前必须由用户确认。
+                        finishUpdateFlow()
+                        showUpdateConfirmation(result.release, cachedApk)
                     }
                 }
             }
         }.start()
+    }
+
+    /** 发现新版后先确认，用户点「确认更新」才下载或复用缓存安装。 */
+    private fun showUpdateConfirmation(
+        release: AppUpdater.ReleaseInfo,
+        cachedApk: File?
+    ) {
+        val notes = release.notes.takeIf { it.isNotBlank() }?.let { "\n\n$it" }.orEmpty()
+        val cacheHint = if (cachedApk != null) {
+            "\n\n更新包已下载，确认后直接安装，不用重新下载。"
+        } else {
+            ""
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("发现新版 ${release.tagName}")
+            .setMessage("当前版本：${AppUpdater.currentVersionName(this)}$cacheHint$notes")
+            .setPositiveButton("确认更新") { _, _ ->
+                showUpdateDialog()
+                updateBinding?.updateStatus?.text = "已确认，准备更新到 ${release.tagName}…"
+                downloadAndInstall(release, cachedApk)
+            }
+            .setNegativeButton("取消") { _, _ ->
+                if (cachedApk != null) {
+                    applyCachedUpdate(AppUpdater.CachedUpdate(release.versionName, cachedApk))
+                }
+                updateBinding?.updateStatus?.text = "已取消更新"
+            }
+            .setOnCancelListener {
+                if (cachedApk != null) {
+                    applyCachedUpdate(AppUpdater.CachedUpdate(release.versionName, cachedApk))
+                }
+                updateBinding?.updateStatus?.text = "已取消更新"
+            }
+            .create()
+        dialog.show()
     }
 
     /** 检查更新失败但本地有已下载新版时，弹窗直接安装缓存包。 */
@@ -1159,7 +1191,7 @@ class MainActivity : Activity() {
     private fun showWelcomeGuide() {
         AlertDialog.Builder(this)
             .setTitle("新手指南")
-            .setMessage("1. 点本页权限按钮，前往系统设置开启辅助功能；按提示再授予悬浮窗权限。\n\n2. 回到连点器点「启动」，拖动准星到需要点击的位置。\n\n3. 点悬浮工具条首按钮开始，停止时该按钮显示停止方块；点 × 直接关闭并停止。\n\n4. 录制器可新建脚本，录制手势或手动添加点击、滑动步骤；同一时间只运行一个脚本。")
+            .setMessage("1. 点本页权限按钮，前往系统设置开启辅助功能；按提示再授予悬浮窗权限。\n\n2. 回到连点器点「启动」，拖动准星到需要点击的位置。\n\n3. 点悬浮工具条首按钮开始，停止时该按钮显示停止方块；点 × 直接关闭并停止。\n\n4. 录制器可新建脚本，录制手势或手动添加点击、滑动步骤；点「启动」打开脚本浮窗后，在对应小浮窗内启停，同一时间只运行一个脚本。")
             .setPositiveButton("知道了", null)
             .show()
     }

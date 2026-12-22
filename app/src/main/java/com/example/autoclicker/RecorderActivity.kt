@@ -8,6 +8,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.LayoutInflater
 import android.view.View
@@ -33,6 +35,14 @@ class RecorderActivity : Activity() {
     private val scripts = mutableListOf<RecordScript>()
     private lateinit var adapter: ScriptAdapter
     private var receiverRegistered = false
+    private val uiSyncHandler = Handler(Looper.getMainLooper())
+    private val uiSyncRunnable = object : Runnable {
+        override fun run() {
+            updateLaunchButton()
+            ScriptOverlayController.syncState()
+            uiSyncHandler.postDelayed(this, 1000L)
+        }
+    }
 
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -64,6 +74,11 @@ class RecorderActivity : Activity() {
         }
 
         binding.newScriptButton.setOnClickListener { createScript() }
+        binding.launchButton.setOnClickListener { toggleScriptOverlay() }
+        ScriptOverlayController.onVisibilityChanged = { showing ->
+            runOnUiThread { updateLaunchButton(showing) }
+        }
+        updateLaunchButton()
         binding.welcomePermissionButton.setOnClickListener {
             if (!RecorderController.isAccessibilityEnabled(this)) {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -74,7 +89,7 @@ class RecorderActivity : Activity() {
         binding.welcomeGuideButton.setOnClickListener {
             AlertDialog.Builder(this)
                 .setTitle("新手指南")
-                .setMessage("1. 点权限按钮开启辅助功能，并按提示授予悬浮窗权限。\n\n2. 点右下角加号新建脚本，点脚本行打开录制窗。\n\n3. 可录制手势，也可在录制窗手动添加点击、滑动步骤。\n\n4. 保存后点脚本右侧播放按钮运行；同一时间只运行一个脚本。")
+                .setMessage("1. 点权限按钮开启辅助功能，并按提示授予悬浮窗权限。\n\n2. 点右下角加号新建脚本，点脚本行打开录制窗。\n\n3. 可录制手势，也可在录制窗手动添加点击、滑动步骤。\n\n4. 点「启动」打开脚本浮窗，再点对应脚本小浮窗的播放按钮运行；同一时间只运行一个脚本。")
                 .setPositiveButton("知道了", null)
                 .show()
         }
@@ -108,9 +123,19 @@ class RecorderActivity : Activity() {
         super.onResume()
         // 录制窗里保存/改名后回来刷新列表
         reloadScripts()
+        updateLaunchButton()
+        uiSyncHandler.removeCallbacks(uiSyncRunnable)
+        uiSyncHandler.postDelayed(uiSyncRunnable, 1000L)
+    }
+
+    override fun onPause() {
+        uiSyncHandler.removeCallbacks(uiSyncRunnable)
+        super.onPause()
     }
 
     override fun onDestroy() {
+        uiSyncHandler.removeCallbacks(uiSyncRunnable)
+        ScriptOverlayController.onVisibilityChanged = null
         RecorderController.onScriptSaved = null
         if (receiverRegistered) {
             unregisterReceiver(statusReceiver)
@@ -144,7 +169,37 @@ class RecorderActivity : Activity() {
             "设置辅助功能权限"
         }
         binding.newScriptButton.visibility = if (ready) View.VISIBLE else View.GONE
+        binding.launchButton.visibility = if (ready) View.VISIBLE else View.GONE
+        updateLaunchButton()
         adapter.notifyDataSetChanged()
+    }
+
+    /** 主启动按钮只开/关脚本浮窗组，脚本运行一律在各自小浮窗内控制。 */
+    private fun toggleScriptOverlay() {
+        if (!RecorderController.ensurePermissions(this)) return
+        if (ScriptOverlayController.isShowing) {
+            ScriptOverlayController.hideAllAndStop()
+            appendRecorderStatus("脚本浮窗已关闭")
+        } else {
+            if (ScriptOverlayController.showAll(this)) {
+                appendRecorderStatus("脚本浮窗已打开：点各脚本的播放按钮启动或停止")
+            }
+        }
+        updateLaunchButton()
+    }
+
+    private fun updateLaunchButton(showing: Boolean = ScriptOverlayController.isShowing) {
+        binding.launchButton.text = if (showing) "关闭" else "启动"
+        binding.launchButton.setBackgroundResource(
+            if (showing) R.drawable.btn_red else R.drawable.btn_green
+        )
+        binding.launchButton.contentDescription =
+            if (showing) "关闭脚本浮窗" else "打开脚本浮窗"
+    }
+
+    private fun appendRecorderStatus(message: String) {
+        AppLog.append(message)
+        binding.statusText.text = message
     }
 
     private fun reloadScripts() {
@@ -155,6 +210,10 @@ class RecorderActivity : Activity() {
             adapter.notifyDataSetChanged()
         }
         binding.emptyText.visibility = if (scripts.isEmpty()) View.VISIBLE else View.GONE
+        // 新建/删除/改名后，已打开的脚本浮窗同步到最新脚本列表。
+        if (ScriptOverlayController.isShowing) {
+            ScriptOverlayController.showAll(this)
+        }
         updateScheduleHint()
     }
 
@@ -192,21 +251,11 @@ class RecorderActivity : Activity() {
     }
 
     private fun togglePlay(script: RecordScript) {
-        val service = AutoClickAccessibilityService.instance
-        // 当前正在运行的正是该脚本：点一下停止（1.9.0 支持运行中点列表按钮停）
-        if (service?.isRunning == true && service.activeScriptId == script.id) {
-            service.stopTask()
-            return
+        // 列表按钮只负责打开脚本浮窗；启动/停止统一在对应脚本的小浮窗内操作。
+        if (ScriptOverlayController.showAll(this)) {
+            toast("请在「${script.name}」小浮窗内启动或停止")
         }
-        val fresh = ScriptStore.findScript(this, script.id) ?: script
-        if (fresh.actions.isEmpty()) {
-            toast("脚本还没有动作，点脚本行打开录制窗先录制或手动添加")
-            return
-        }
-        // 启动该脚本：生成/复用它的小浮窗，并停掉之前所有脚本，
-        // 保证同一时刻只有一个脚本工作（1.9.0）
-        ScriptOverlayController.launchScript(this, fresh)
-        reloadScripts()
+        updateLaunchButton()
     }
 
     /** 改名/通用设置（与编辑步骤分开，齿轮图标）。 */
