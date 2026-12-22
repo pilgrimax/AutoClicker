@@ -89,20 +89,10 @@ class MainActivity : Activity() {
         registerStatusReceiver()
         handleInstallResultIntent(intent)
         handleMenuIntent(intent)
-        // 每次打开软件先查已下载完成但未安装的更新包：有则弹出「继续安装」，不重复下载；
-        // 没有缓存再静默联网检查，仅发现新版时弹窗提醒，已是最新版或失败不打扰。
+        // 每次打开软件直接检查仓库最新 Release：有更高版本就直接更新最新版、
+        // 跳过中间版本；最新版更新包已下载则复用不重复下载。已是最新版或失败不打扰。
         if (savedInstanceState == null && !intent.hasExtra(EXTRA_OPEN_MENU)) {
-            Thread {
-                val cached = AppUpdater.findCachedUpdate(this)
-                runOnUiThread {
-                    if (updateDialog?.isShowing == true || updateInProgress) return@runOnUiThread
-                    if (cached != null) {
-                        showUpdateDialog(cached)
-                    } else {
-                        checkForUpdate(showProgressDialog = false)
-                    }
-                }
-            }.start()
+            checkForUpdate(showProgressDialog = false)
         }
     }
 
@@ -260,12 +250,8 @@ class MainActivity : Activity() {
         updateBinding = dialogBinding
         dialogBinding.versionText.text = "当前版本：${AppUpdater.currentVersionName(this)}"
         dialogBinding.checkUpdateButton.setOnClickListener {
-            val pending = pendingCachedUpdate
-            if (pending != null) {
-                continueInstall(pending)
-            } else {
-                checkForUpdate()
-            }
+            // 一律对比仓库最新版本，跳过中间版本；同版本更新包已下载则自动复用
+            checkForUpdate()
         }
         updateDialog = AlertDialog.Builder(this)
             .setView(dialogBinding.root)
@@ -320,8 +306,15 @@ class MainActivity : Activity() {
     }
 
 
+    /**
+     * 启动/关闭按钮（1.9.0）：缺无障碍权限或悬浮窗权限时按钮直接隐藏，
+     * 两项权限都具备才显示；点「启动」出现浮窗后按钮变红色「关闭」，
+     * 点浮窗 × 关闭浮窗并停止连点器后按钮变回绿色「启动」。
+     */
     private fun updateLaunchButton(showing: Boolean) {
-        binding.launchButton.text = if (showing) "关闭连点器" else "启动连点器"
+        val ready = isAccessibilityEnabled() && OverlayController.canDrawOverlays(this)
+        binding.launchButton.visibility = if (ready) View.VISIBLE else View.GONE
+        binding.launchButton.text = if (showing) "关闭" else "启动"
         binding.launchButton.setBackgroundResource(
             if (showing) R.drawable.btn_red else R.drawable.btn_green
         )
@@ -803,59 +796,17 @@ class MainActivity : Activity() {
                         }
                     }
                     is AppUpdater.CheckResult.UpdateAvailable -> {
-                        // 保持 updateInProgress，弹窗确认/取消后再释放；
-                        // 同版本更新包已下载则复用，不重新下载
+                        // 有新版直接更新到仓库最新 Release，跳过中间所有版本，
+                        // 不弹「发现新版」确认框；同版本更新包已下载则直接复用。
+                        // 系统安装确认弹窗由 Android 强制，仍需用户点确认。
                         if (!showProgressDialog) showUpdateDialog()
-                        showUpdateDialog(result.release, cachedApk)
+                        updateBinding?.updateStatus?.text =
+                            "发现最新版 ${result.release.tagName}，正在直接更新…"
+                        downloadAndInstall(result.release, cachedApk)
                     }
                 }
             }
         }.start()
-    }
-
-    private fun showUpdateDialog(
-        release: AppUpdater.ReleaseInfo,
-        cachedApk: File? = null
-    ) {
-        val sizeText = if (release.assetSizeBytes > 0) {
-            "，约 ${"%.1f".format(release.assetSizeBytes / 1024.0 / 1024.0)} MB"
-        } else {
-            ""
-        }
-        val notes = release.notes.take(500)
-        val cancelStatus = if (cachedApk != null) {
-            "已下载 v${release.versionName}，点击「继续安装」直接安装（不用重新下载）"
-        } else {
-            "已取消更新（新版 ${release.tagName} 可用）"
-        }
-        updateBinding?.updateStatus?.text = if (cachedApk != null) {
-            "已下载 v${release.versionName}，点击安装（不用重新下载）"
-        } else {
-            "发现新版 ${release.tagName}$sizeText"
-        }
-        AlertDialog.Builder(this)
-            .setTitle("发现新版 ${release.tagName}")
-            .setMessage(
-                "当前版本 ${AppUpdater.currentVersionName(this)}，新版 ${release.versionName}$sizeText。" +
-                    if (cachedApk != null) {
-                        "\n\n该版本更新包已下载，点「继续安装」即可，不用重新下载。"
-                    } else {
-                        ""
-                    } +
-                    if (notes.isNotBlank()) "\n\n更新说明：\n$notes" else ""
-            )
-            .setPositiveButton(
-                if (cachedApk != null) "继续安装" else "下载并安装"
-            ) { _, _ -> downloadAndInstall(release, cachedApk) }
-            .setNegativeButton("取消") { _, _ ->
-                finishUpdateFlow()
-                updateBinding?.updateStatus?.text = cancelStatus
-            }
-            .setOnCancelListener {
-                finishUpdateFlow()
-                updateBinding?.updateStatus?.text = cancelStatus
-            }
-            .show()
     }
 
     /** 检查更新失败但本地有已下载新版时，弹窗直接安装缓存包。 */
@@ -882,30 +833,8 @@ class MainActivity : Activity() {
         release: AppUpdater.ReleaseInfo,
         cachedApk: File? = null
     ) {
-        // 会话安装需要先允许本应用「安装未知应用」
-        if (!packageManager.canRequestPackageInstalls()) {
-            finishUpdateFlow()
-            updateBinding?.updateStatus?.text = if (cachedApk != null) {
-                "已下载 v${release.versionName}，请先允许本应用安装未知应用，" +
-                    "再点「继续安装」直接安装"
-            } else {
-                "请先允许本应用安装未知应用，再点「检查更新」下载新版"
-            }
-            AlertDialog.Builder(this)
-                .setTitle("需要安装权限")
-                .setMessage(
-                    "应用内更新需要允许「任务自动点击器」安装未知应用。" +
-                        if (cachedApk != null) {
-                            "点「去设置」打开系统页面并开启，回来再点「继续安装」即可，不用重新下载。"
-                        } else {
-                            "点「去设置」打开系统页面并开启，回来再点「检查更新」即可。"
-                        }
-                )
-                .setPositiveButton("去设置") { _, _ -> openInstallPermissionSettings() }
-                .setNegativeButton("取消", null)
-                .show()
-            return
-        }
+        // 先把最新版更新包准备好（有缓存直接复用），安装权限在
+        // installDownloadedApk 里检查；即使缺权限也不会白重下更新包。
         if (cachedApk != null) {
             // 已有同版本下载包：跳过下载，直接校验签名并安装
             installDownloadedApk(release.tagName, release.versionName, cachedApk)

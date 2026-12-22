@@ -58,6 +58,10 @@ class AutoClickAccessibilityService : AccessibilityService() {
     // ---- 录制脚本回放状态（手动停止后返回起始位置用，均在主线程访问）----
     // 当前脚本的通用设置；点击器任务运行时为 null
     private var activeScriptSettings: ScriptSettings? = null
+    // 当前正在回放的脚本 id（1.9.0）：供脚本小浮窗同步 ▶/■ 图标，0 表示无
+    @Volatile
+    var activeScriptId: Long = 0L
+        private set
     // 本轮已执行完的滑动（按执行顺序），返回时按相反顺序反向重放；
     // 每反向重放完一个就移除，避免重复返回
     private val executedSwipes = mutableListOf<ScriptAction>()
@@ -258,6 +262,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
         val settings = script.settings.clamped()
         stopTask(notify = false, returnToStart = false)
         clearScriptState()
+        activeScriptId = script.id
         activeScriptSettings = settings
         val generation = ++taskGeneration
         running = true
@@ -474,6 +479,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
 
     private fun clearScriptState() {
         activeScriptSettings = null
+        activeScriptId = 0L
         executedSwipes.clear()
         inFlightSwipe = null
         stopReturnRequested = false
@@ -547,7 +553,11 @@ class AutoClickAccessibilityService : AccessibilityService() {
                     ActiveTaskKind.CLICKER ->
                         OverlayController.ensureToolbar(this@AutoClickAccessibilityService)
                     ActiveTaskKind.SCRIPT ->
-                        RecorderController.ensureStopButton(this@AutoClickAccessibilityService)
+                        if (ScriptOverlayController.isShowing) {
+                            ScriptOverlayController.ensureRunningChip(this@AutoClickAccessibilityService)
+                        } else {
+                            RecorderController.ensureStopButton(this@AutoClickAccessibilityService)
+                        }
                     ActiveTaskKind.NONE -> true
                 }
                 if (!controlAlive) {
@@ -567,6 +577,8 @@ class AutoClickAccessibilityService : AccessibilityService() {
         guardJob?.cancel()
         guardJob = null
         activeTaskKind = ActiveTaskKind.NONE
+        // 任务停止后把脚本小浮窗的 ■ 恢复为 ▶（1.9.0）
+        ScriptOverlayController.syncState()
     }
 
     /** 按点位类型执行（1.7.6）：点击/滑动/双击/长按/长按10秒/主页/返回/通知栏。 */
@@ -822,6 +834,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
     private fun sendStatus(message: String) {
         OverlayController.updateTaskStatus(message, running)
         RecorderController.updateTaskStatus(message, running)
+        ScriptOverlayController.syncState()
         sendBroadcast(
             Intent(ACTION_STATUS)
                 .putExtra(EXTRA_STATUS, message)

@@ -24,7 +24,7 @@ import kotlin.math.roundToInt
 /**
  * 悬浮层管理（1.2 起按常见点击器的交互结构）：
  * 1. 左侧竖排半透明工具条：开始/停止、+ 添加点位、− 删除点位、齿轮设置、
- *    显示/隐藏标记、移动（拖动工具条）、× 关闭（仅连点器停止时可关）。
+ *    显示/隐藏标记、移动（拖动工具条）、× 关闭（直接关闭浮窗并停止连点器）。
  * 2. 编号十字准星标记：每个步骤一个，可拖动到目标位置，松手保存坐标；
  *    任务运行期间标记变为不可触摸，避免挡住自动点击手势。
  *    长按准星弹出悬浮菜单，可隐藏/恢复/删除单个点位（1.7.5 新增），
@@ -242,10 +242,11 @@ object OverlayController {
     }
 
     private fun showToolbar(context: Context, stopRecorderPlayback: Boolean): Boolean {
-        // 与录制悬浮窗互斥，避免两套标记/窗口互相干扰
+        // 与录制悬浮窗、脚本小浮窗互斥，避免两套标记/窗口互相干扰（1.9.0）
         if (stopRecorderPlayback && RecorderController.isPanelShowing) {
             RecorderController.hidePanel()
         }
+        ScriptOverlayController.hideAll()
         // 单浮窗保证（1.8.9）：显示前无条件移除本控制器所有旧窗口/陈旧引用，
         // 再创建唯一一个工具条。这样无论点击多少次「启动连点器」，屏幕上
         // 都只会有一个连点器工具条，不会出现多个浮窗叠加。
@@ -311,6 +312,9 @@ object OverlayController {
             // 工具条刚挂载就按服务真实运行状态对齐首按钮：
             // 任务在跑时立即显示红色停止按钮，避免新窗口落成播放图标（1.8.9）
             syncPlayButton()
+            // 首次启动且还没有点位时，自动在屏幕中部放一个默认标，
+            // 保证浮窗出现后默认有一个准星（1.9.0，与视频一致）
+            ensureDefaultStep(app)
             refreshMarkers(app)
             onToolbarVisibilityChanged?.invoke(true)
             true
@@ -356,28 +360,39 @@ object OverlayController {
     }
 
     /**
-     * 工具条 × 关闭（1.8.9）：× 始终是「关闭悬浮窗」，不会变成删除点位按钮
-     * （删除点位是工具条第 3 个「−」按钮）。连点器停止状态下点 × 直接关闭浮窗；
-     * 连点器运行中点 × 提示「请先停止连点器」、不关窗，先点最上方红色停止按钮停任务，
-     * 停了再点 × 关窗，保证工作中停止入口一直在。
+     * 工具条 × 关闭（1.9.0）：× 始终是「关闭悬浮窗」，不会变成删除点位按钮
+     * （删除点位是工具条第 3 个「−」按钮）。点 × 直接关闭浮窗并停止连点器，
+     * 主界面按钮随之从「关闭」变回「启动」（与演示视频一致）。
      */
     private fun requestHideToolbar() {
-        if (AutoClickAccessibilityService.instance?.isRunning == true) {
-            appContext?.let { toast(it, "请先停止连点器（点工具条最上方的红色停止按钮）") }
-            return
-        }
         hideToolbar()
     }
 
-    /** 关闭工具条并一并隐藏标记；保险起见若仍有运行中的连点器任务先停止。 */
+    /** 关闭工具条并一并隐藏标记；若连点器仍在运行则同时停止，绝不留「浮窗没了、任务还在跑」。 */
     fun hideToolbar() {
-        // 兜底（1.8.6）：内部切换/重建等路径调用时若仍有任务在跑，先停任务，
-        // 绝不留「浮窗没了、连点器还在跑」；用户点 × 的路径已由 requestHideToolbar 拦截提示。
         AutoClickAccessibilityService.instance?.let { service ->
             if (service.isRunning) service.stopTask(notify = true)
         }
+        hideToolbarWindowsOnly()
+    }
+
+    /**
+     * 仅移除连点器工具条窗口，不停止任何服务任务。
+     * 供「切换到脚本回放」等场景清理工具条使用：此时服务可能刚把 running
+     * 置 true 再切换浮窗，若走 hideToolbar 会反向停掉刚启动的任务。
+     */
+    fun hideToolbarWindowsOnly() {
         removeAllWindows()
         onToolbarVisibilityChanged?.invoke(false)
+    }
+
+    /** 首次启动且当前没有点位时，放一个默认点击标（1.9.0）。 */
+    private fun ensureDefaultStep(context: Context) {
+        val config = Prefs.loadConfig(context)
+        if (config.steps.isNotEmpty()) return
+        val (screenWidth, screenHeight) = ScreenSize.realSize(context)
+        val step = ClickStep(x = screenWidth / 2, y = screenHeight / 2)
+        Prefs.saveSteps(context, listOf(step))
     }
 
     // 兼容旧调用名

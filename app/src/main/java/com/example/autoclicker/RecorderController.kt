@@ -233,8 +233,9 @@ object RecorderController {
             return false
         }
         if (!ensurePermissions(context)) return false
-        // 与点击器工具条互斥，避免两套标记/窗口互相干扰
+        // 与点击器工具条、脚本小浮窗互斥，避免两套标记/窗口互相干扰（1.9.0）
         OverlayController.hideToolbar()
+        ScriptOverlayController.hideAll()
         if (playbackActive) exitPlaybackMode()
         // 切换脚本前把未保存改动落盘，避免丢失
         if (panelView != null && dirty) {
@@ -866,7 +867,9 @@ object RecorderController {
     fun enterPlaybackMode(context: Context) {
         val wm = ensureWindowManager(context)
         val app = appContext ?: context.applicationContext
-        OverlayController.hideToolbar()
+        // 只移除连点器窗口，不调 hideToolbar：此时服务可能刚把 running 置 true，
+        // 若 hideToolbar 反向 stopTask 会把刚启动的脚本停掉
+        OverlayController.hideToolbarWindowsOnly()
         // 安全兜底：正常流程录制中不能播放，但捕获层若残留必须先移除
         captureView?.let { view ->
             try { wm.removeView(view) } catch (_: Exception) {}
@@ -887,9 +890,13 @@ object RecorderController {
             panelHiddenForPlayback = true
         }
         playbackActive = true
-        // 停止按钮每次重建，保证它确实挂在屏幕上（旧引用可能已被移除）
+        // 停止按钮每次重建，保证它确实挂在屏幕上（旧引用可能已被移除）。
+        // 1.9.0：若由脚本小浮窗承载停止入口（列表点 ▶ 启动），不再额外
+        // 显示底部停止按钮，屏幕上只保留叠在一起的脚本小浮窗。
         removeStopButton()
-        ensureStopButton(app)
+        if (!ScriptOverlayController.isShowing) {
+            ensureStopButton(app)
+        }
     }
 
     /**

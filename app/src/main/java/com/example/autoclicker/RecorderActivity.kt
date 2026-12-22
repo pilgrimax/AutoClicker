@@ -150,27 +150,20 @@ class RecorderActivity : Activity() {
 
     private fun togglePlay(script: RecordScript) {
         val service = AutoClickAccessibilityService.instance
-        if (service?.isRunning == true) {
+        // 当前正在运行的正是该脚本：点一下停止（1.9.0 支持运行中点列表按钮停）
+        if (service?.isRunning == true && service.activeScriptId == script.id) {
             service.stopTask()
             return
         }
-        if (!RecorderController.ensurePermissions(this)) return
         val fresh = ScriptStore.findScript(this, script.id) ?: script
         if (fresh.actions.isEmpty()) {
             toast("脚本还没有动作，点脚本行打开录制窗先录制或手动添加")
             return
         }
-        if (service == null) {
-            toast("辅助功能服务未连接，请在系统设置中重新开启「任务自动点击器」")
-            RecorderController.openAccessibilitySettings(this)
-            return
-        }
-        // 顺带打开录制窗：回放开始它会自动关闭只留停止按钮，
-        // 结束后恢复，方便在目标应用里停止和继续调整
-        if (!RecorderController.isPanelShowing) {
-            RecorderController.showPanel(this, fresh)
-        }
-        service.startScript(fresh)
+        // 启动该脚本：生成/复用它的小浮窗，并停掉之前所有脚本，
+        // 保证同一时刻只有一个脚本工作（1.9.0）
+        ScriptOverlayController.launchScript(this, fresh)
+        reloadScripts()
     }
 
     /** 改名/通用设置（与编辑步骤分开，齿轮图标）。 */
@@ -290,9 +283,11 @@ class RecorderActivity : Activity() {
                     "${script.actions.size} 个动作 · 约 ${"%.1f".format(seconds)} 秒/轮 · " +
                         "执行 ${if (s.loopCount == 0) "无限" else s.loopCount.toString()} 次 · " +
                         "周期 ${s.intervalMs}MS"
-                val running = AutoClickAccessibilityService.instance?.isRunning == true
+                // 只有当前正在工作的那个脚本显示停止图标（1.9.0：永远只有一个脚本工作）
+                val service = AutoClickAccessibilityService.instance
+                val running = service?.isRunning == true && service.activeScriptId == script.id
                 itemBinding.playScriptButton.setImageResource(
-                    if (running) R.drawable.ic_pause else R.drawable.ic_play
+                    if (running) R.drawable.ic_stop_bold else R.drawable.ic_play
                 )
                 itemBinding.playScriptButton.setColorFilter(
                     if (running) UiStyle.DANGER else UiStyle.PRIMARY_DARK
