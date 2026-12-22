@@ -110,6 +110,7 @@ class MainActivity : Activity() {
     private fun reloadFromPrefs() {
         updateAccessibilityStatus()
         updateOverlayStatus()
+        updatePermissionGating()
         refreshClickerUi()
         reloadScheduleScripts()
         updateScheduleStatus()
@@ -222,6 +223,12 @@ class MainActivity : Activity() {
 
         binding.overlayPermissionButton.setOnClickListener {
             openOverlayPermissionSettings()
+        }
+        binding.clockOverlayPermissionButton.setOnClickListener {
+            openOverlayPermissionSettings()
+        }
+        binding.scheduleAccessibilityButton.setOnClickListener {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
 
         binding.clockOverlaySwitch.setOnCheckedChangeListener { _, checked ->
@@ -1104,6 +1111,20 @@ class MainActivity : Activity() {
                 toast("请在系统设置中手动允许悬浮窗权限")
             }
         }
+    }
+
+    /** 缺权限隐藏依赖功能，原位显示授权跳转；授权返回后自动恢复。 */
+    private fun updatePermissionGating() {
+        val overlayGranted = OverlayController.canDrawOverlays(this)
+        val accessibilityEnabled = isAccessibilityEnabled()
+        binding.clockCard.visibility = if (overlayGranted) View.VISIBLE else View.GONE
+        binding.clockOverlayPermissionButton.visibility =
+            if (overlayGranted) View.GONE else View.VISIBLE
+        binding.scheduleCard.visibility =
+            if (accessibilityEnabled) View.VISIBLE else View.GONE
+        binding.scheduleAccessibilityButton.visibility =
+            if (accessibilityEnabled) View.GONE else View.VISIBLE
+        updateLaunchButton(OverlayController.isToolbarShowing)
     }
 
     private fun updateOverlayStatus() {

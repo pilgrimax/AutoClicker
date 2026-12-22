@@ -64,6 +64,12 @@ class RecorderActivity : Activity() {
         }
 
         binding.newScriptButton.setOnClickListener { createScript() }
+        binding.recorderOverlayPermissionButton.setOnClickListener {
+            openOverlayPermissionSettings()
+        }
+        binding.recorderAccessibilityButton.setOnClickListener {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
         binding.menuButton.setOnClickListener { view ->
             MenuHelper.showMoreMenu(
                 this,
@@ -105,7 +111,34 @@ class RecorderActivity : Activity() {
         super.onDestroy()
     }
 
+    private fun openOverlayPermissionSettings() {
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    android.net.Uri.parse("package:$packageName")
+                )
+            )
+        } catch (_: Exception) {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
+        }
+    }
+
+    private fun updatePermissionGating() {
+        val overlay = RecorderController.canDrawOverlays(this)
+        val accessibility = RecorderController.isAccessibilityEnabled(this)
+        binding.permissionPanel.visibility =
+            if (overlay && accessibility) View.GONE else View.VISIBLE
+        binding.recorderOverlayPermissionButton.visibility =
+            if (overlay) View.GONE else View.VISIBLE
+        binding.recorderAccessibilityButton.visibility =
+            if (accessibility) View.GONE else View.VISIBLE
+        binding.newScriptButton.visibility = if (overlay) View.VISIBLE else View.GONE
+        adapter.notifyDataSetChanged()
+    }
+
     private fun reloadScripts() {
+        updatePermissionGating()
         scripts.clear()
         scripts.addAll(ScriptStore.loadScripts(this))
         if (::adapter.isInitialized) {
@@ -292,6 +325,14 @@ class RecorderActivity : Activity() {
                 itemBinding.playScriptButton.setColorFilter(
                     if (running) UiStyle.DANGER else UiStyle.PRIMARY_DARK
                 )
+                val overlay = RecorderController.canDrawOverlays(this@RecorderActivity)
+                val accessibility = RecorderController.isAccessibilityEnabled(this@RecorderActivity)
+                itemBinding.playScriptButton.visibility =
+                    if (overlay && accessibility) View.VISIBLE else View.GONE
+                itemBinding.editScriptButton.visibility =
+                    if (overlay) View.VISIBLE else View.GONE
+                itemBinding.scheduleScriptButton.visibility =
+                    if (accessibility) View.VISIBLE else View.GONE
                 itemBinding.playScriptButton.setOnClickListener { togglePlay(script) }
                 itemBinding.editScriptButton.setOnClickListener { openRecorderWindow(script) }
                 itemBinding.renameSettingsButton.setOnClickListener {

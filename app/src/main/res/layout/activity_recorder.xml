@@ -24,6 +24,18 @@
             <TextView style="@style/TextAppearance.AutoClicker.Secondary" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:background="@drawable/status_bg" android:padding="12dp"
                 android:text="点右下加号新建脚本：打开录制悬浮窗后可录制手势，也可点加号手动添加点击/滑动步骤；保存后可按次数、间隔回放，或点时钟图标定时执行（精确到秒）。录制时触摸会被记录、不会传到目标应用。" />
+            <LinearLayout android:id="@+id/permission_panel" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="12dp" android:background="@drawable/card_bg" android:orientation="vertical"
+                android:padding="12dp" android:visibility="gone">
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="录制、新建、编辑和运行脚本需要以下权限，请先授权：" android:textColor="@color/text_primary" />
+                <Button android:id="@+id/recorder_overlay_permission_button" android:layout_width="match_parent" android:layout_height="46dp"
+                    android:layout_marginTop="8dp" android:background="@drawable/btn_tint" android:text="授予悬浮窗权限"
+                    android:textColor="@color/primary_dark" />
+                <Button android:id="@+id/recorder_accessibility_button" android:layout_width="match_parent" android:layout_height="46dp"
+                    android:layout_marginTop="8dp" android:background="@drawable/btn_tint" android:text="开启无障碍权限"
+                    android:textColor="@color/primary_dark" />
+            </LinearLayout>
             <TextView android:id="@+id/empty_text" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:layout_marginTop="28dp" android:gravity="center" android:text="还没有脚本。点右下加号新建一个，录制或手动添加步骤。"
                 android:textColor="@color/text_secondary" android:textSize="14sp" />

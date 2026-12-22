@@ -60,7 +60,8 @@ object ClockOverlayController {
     fun sync(context: Context) {
         if (Prefs.getShowClockOverlay(context) && Settings.canDrawOverlays(context)) {
             show(context)
-        } else if (!Prefs.getShowClockOverlay(context)) {
+        } else {
+            // 权限被收回时也必须移除，不能保留旧的时钟窗口。
             hide()
         }
     }
