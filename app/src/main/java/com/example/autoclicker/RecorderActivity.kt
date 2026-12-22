@@ -210,10 +210,8 @@ class RecorderActivity : Activity() {
             adapter.notifyDataSetChanged()
         }
         binding.emptyText.visibility = if (scripts.isEmpty()) View.VISIBLE else View.GONE
-        // 新建/删除/改名后，已打开的脚本浮窗同步到最新脚本列表。
-        if (ScriptOverlayController.isShowing) {
-            ScriptOverlayController.showAll(this)
-        }
+        // 新建/删除/改名后只同步现有浮窗组，不重新打开用户已用 × 关闭的脚本。
+        ScriptOverlayController.syncScripts(this)
         updateScheduleHint()
     }
 
