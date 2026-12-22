@@ -169,6 +169,8 @@ class AutoClickAccessibilityService : AccessibilityService() {
         val generation = ++taskGeneration
         running = true
         activeTaskKind = ActiveTaskKind.CLICKER
+        // 启动瞬间立即把工具条首按钮切成醒目「停止」样式，不等异步 post
+        OverlayController.syncPlayState()
         startGuard()
         val hiddenCount = config.steps.size - activeSteps.size
         sendStatus(
@@ -539,6 +541,8 @@ class AutoClickAccessibilityService : AccessibilityService() {
             while (isActive && running) {
                 delay(GUARD_INTERVAL_MS)
                 if (!running || !isActive) break
+                // 兜底对齐运行/停止按钮样式，确保工作中首按钮一直是醒目「停止」
+                OverlayController.syncPlayState()
                 val controlAlive = when (activeTaskKind) {
                     ActiveTaskKind.CLICKER ->
                         OverlayController.ensureToolbar(this@AutoClickAccessibilityService)

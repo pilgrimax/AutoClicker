@@ -318,14 +318,13 @@ object OverlayController {
     }
 
     /**
-     * 工具条 × 关闭（1.8.7）：连点器运行中不允许关窗，提示「请先停止连点器」；
-     * 只有连点器处于停止状态时才允许关闭悬浮窗。运行时按钮已是「停止」按钮，
-     * 用户先点它停止连点器，再点 × 关窗，保证工作中停止入口一直在。
+     * 工具条 × 关闭（1.8.8）：连点器运行中不允许关窗，提示「请先停止连点器」；
+     * 只有连点器处于停止状态时才允许关闭悬浮窗。运行时首个按钮会变成醒目的
+     * 红色「停止」按钮，用户先点它停止连点器，再点 × 关窗，保证工作中停止入口一直在。
      */
     private fun requestHideToolbar() {
-        val context = appContext ?: return
         if (AutoClickAccessibilityService.instance?.isRunning == true) {
-            toast(context, "请先停止连点器")
+            appContext?.let { toast(it, "请先停止连点器（点工具条最上方的红色停止按钮）") }
             return
         }
         hideToolbar()
@@ -599,7 +598,7 @@ object OverlayController {
         toast(context, "已删除点位 ${index + 1}，剩余 ${steps.size} 个")
     }
 
-    /** 任务状态变化时由辅助功能服务调用，同步播放图标和标记可触摸状态。 */
+    /** 任务状态变化时由辅助功能服务调用，同步播放/停止按钮和标记可触摸状态。 */
     fun updateTaskStatus(message: String?, running: Boolean) {
         mainHandler.post {
             if (running) dismissStepMenu()
@@ -610,22 +609,33 @@ object OverlayController {
         ClockOverlayController.onTaskRunningChanged()
     }
 
+    /**
+     * 运行期守护每秒调用（1.8.8）：强制按服务实时运行状态对齐首按钮样式，
+     * 避免异步 post 丢失/顺序错乱导致「任务在跑但图标还是开始」。
+     */
+    fun syncPlayState() {
+        applyPlayState(AutoClickAccessibilityService.instance?.isRunning == true)
+    }
+
     private fun syncPlayButton() {
         applyPlayState(AutoClickAccessibilityService.instance?.isRunning == true)
         syncHideButton()
     }
 
     /**
-     * 连点器运行时把工具条首个按钮变成「停止」按钮（ic_stop + 红色），
-     * 停止时恢复为「开始」按钮（ic_play + 主题色）；点击行为见 onPlayClicked。
+     * 连点器运行时把工具条首个按钮变成醒目的红色「停止」按钮
+     * （红色实心圆底 + 白色方块），停止时恢复为「开始」按钮（主题色播放三角）；
+     * 点击行为见 onPlayClicked。
      */
     private fun applyPlayState(running: Boolean) {
-        playButton?.setImageResource(
-            if (running) R.drawable.ic_stop else R.drawable.ic_play
-        )
-        playButton?.contentDescription = if (running) "停止连点器" else "开始连点器"
+        val play = playButton ?: return
         val theme = appContext?.let { Prefs.getThemeColor(it) } ?: UiStyle.PRIMARY_DARK
-        playButton?.setColorFilter(if (running) UiStyle.DANGER else theme)
+        play.setImageResource(if (running) R.drawable.ic_stop_bold else R.drawable.ic_play)
+        play.setBackgroundResource(
+            if (running) R.drawable.overlay_stop_bg else R.drawable.icon_btn_bg
+        )
+        play.setColorFilter(if (running) UiStyle.WHITE else theme)
+        play.contentDescription = if (running) "停止连点器" else "开始连点器"
     }
 
     private fun syncHideButton() {
