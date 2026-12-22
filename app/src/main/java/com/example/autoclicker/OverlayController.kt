@@ -46,6 +46,12 @@ object OverlayController {
     private var playButton: ImageButton? = null
     private var hideButton: ImageButton? = null
 
+    /**
+     * 本控制器加到 WindowManager 的所有窗口（工具条/菜单/准星）。
+     * 显示前无条件逐一移除，杜绝反复点「启动连点器」叠加多个浮窗（1.8.9）。
+     */
+    private val ownedWindows = mutableListOf<View>()
+
     /** 长按准星弹出的单点位菜单（隐藏/恢复/删除），同一时刻只显示一个。 */
     private var stepMenuView: LinearLayout? = null
 
@@ -77,6 +83,36 @@ object OverlayController {
         toolbarParams = null
         playButton = null
         hideButton = null
+    }
+
+    /** 登记由本控制器添加的每个悬浮窗口，重建/关闭时统一移除。 */
+    private fun registerWindow(view: View) {
+        ownedWindows.removeAll { it === view || !it.isAttachedToWindow }
+        ownedWindows.add(view)
+    }
+
+    /**
+     * 无条件移除本控制器所有已挂载悬浮窗口（工具条、单点位菜单、准星），
+     * 并清空引用。只清窗口，不停止服务任务——供「显示前先清干净」使用，
+     * 保证屏幕上连点器工具条永远只有一个（1.8.9）。
+     */
+    private fun removeAllWindows() {
+        val wm = windowManager
+        stepMenuView?.let { view ->
+            stepMenuView = null
+            try { wm?.removeView(view) } catch (_: Exception) {}
+        }
+        if (wm != null) {
+            clearMarkers(wm)
+        } else {
+            markerViews.clear()
+            markerParams.clear()
+        }
+        ownedWindows.forEach { view ->
+            try { wm?.removeView(view) } catch (_: Exception) {}
+        }
+        ownedWindows.clear()
+        clearToolbarRefs()
     }
 
     fun canDrawOverlays(context: Context): Boolean =
@@ -124,6 +160,7 @@ object OverlayController {
             marker.setOnTouchListener(MarkerDragListener(wm, marker, params, index))
             try {
                 wm.addView(marker, params)
+                registerWindow(marker)
                 markerViews.add(marker)
                 markerParams.add(params)
             } catch (_: Exception) {
@@ -205,17 +242,14 @@ object OverlayController {
     }
 
     private fun showToolbar(context: Context, stopRecorderPlayback: Boolean): Boolean {
-        // 先清理已脱离窗口的陈旧引用，否则会误以为工具条已显示
-        if (!isToolbarShowing) clearToolbarRefs()
         // 与录制悬浮窗互斥，避免两套标记/窗口互相干扰
         if (stopRecorderPlayback && RecorderController.isPanelShowing) {
             RecorderController.hidePanel()
         }
-        if (toolbarView != null) {
-            syncPlayButton()
-            refreshMarkers(context)
-            return true
-        }
+        // 单浮窗保证（1.8.9）：显示前无条件移除本控制器所有旧窗口/陈旧引用，
+        // 再创建唯一一个工具条。这样无论点击多少次「启动连点器」，屏幕上
+        // 都只会有一个连点器工具条，不会出现多个浮窗叠加。
+        removeAllWindows()
         if (!canDrawOverlays(context)) return false
         val wm = ensureWindowManager(context)
         val app = appContext ?: context.applicationContext
@@ -269,15 +303,19 @@ object OverlayController {
 
         return try {
             wm.addView(bar, params)
+            registerWindow(bar)
             toolbarView = bar
             toolbarParams = params
             playButton = play
             hideButton = hide
+            // 工具条刚挂载就按服务真实运行状态对齐首按钮：
+            // 任务在跑时立即显示红色停止按钮，避免新窗口落成播放图标（1.8.9）
             syncPlayButton()
             refreshMarkers(app)
             onToolbarVisibilityChanged?.invoke(true)
             true
         } catch (_: Exception) {
+            clearToolbarRefs()
             false
         }
     }
@@ -318,9 +356,10 @@ object OverlayController {
     }
 
     /**
-     * 工具条 × 关闭（1.8.8）：连点器运行中不允许关窗，提示「请先停止连点器」；
-     * 只有连点器处于停止状态时才允许关闭悬浮窗。运行时首个按钮会变成醒目的
-     * 红色「停止」按钮，用户先点它停止连点器，再点 × 关窗，保证工作中停止入口一直在。
+     * 工具条 × 关闭（1.8.9）：× 始终是「关闭悬浮窗」，不会变成删除点位按钮
+     * （删除点位是工具条第 3 个「−」按钮）。连点器停止状态下点 × 直接关闭浮窗；
+     * 连点器运行中点 × 提示「请先停止连点器」、不关窗，先点最上方红色停止按钮停任务，
+     * 停了再点 × 关窗，保证工作中停止入口一直在。
      */
     private fun requestHideToolbar() {
         if (AutoClickAccessibilityService.instance?.isRunning == true) {
@@ -337,17 +376,7 @@ object OverlayController {
         AutoClickAccessibilityService.instance?.let { service ->
             if (service.isRunning) service.stopTask(notify = true)
         }
-        val view = toolbarView
-        if (view != null) {
-            try {
-                windowManager?.removeView(view)
-            } catch (_: Exception) {
-                // 已被系统移除时忽略
-            }
-        }
-        clearToolbarRefs()
-        dismissStepMenu()
-        hideMarkers()
+        removeAllWindows()
         onToolbarVisibilityChanged?.invoke(false)
     }
 
@@ -413,7 +442,11 @@ object OverlayController {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT
         ).apply { x = dp(context, 58); y = dp(context, 160) }
-        try { wm.addView(menu, params); stepMenuView = menu } catch (_: Exception) {}
+        try {
+            wm.addView(menu, params)
+            registerWindow(menu)
+            stepMenuView = menu
+        } catch (_: Exception) {}
     }
 
     private fun onAddPointClicked(type: StepType = StepType.CLICK) {
@@ -533,6 +566,7 @@ object OverlayController {
         }
         try {
             wm.addView(menu, params)
+            registerWindow(menu)
             stepMenuView = menu
         } catch (_: Exception) {
             // 权限被收回等情况下静默跳过
@@ -599,11 +633,14 @@ object OverlayController {
     }
 
     /** 任务状态变化时由辅助功能服务调用，同步播放/停止按钮和标记可触摸状态。 */
+    @Suppress("UNUSED_PARAMETER")
     fun updateTaskStatus(message: String?, running: Boolean) {
         mainHandler.post {
-            if (running) dismissStepMenu()
-            applyPlayState(running)
-            setMarkersTouchable(!running)
+            // 一律以服务实时运行状态为准，避免过期/乱序回调把首按钮改回播放图标（1.8.9）
+            val actual = AutoClickAccessibilityService.instance?.isRunning == true
+            if (actual) dismissStepMenu()
+            applyPlayState(actual)
+            setMarkersTouchable(!actual)
         }
         // 时钟浮窗运行时同样不可触摸，避免吃掉注入手势
         ClockOverlayController.onTaskRunningChanged()
@@ -628,7 +665,10 @@ object OverlayController {
      * 点击行为见 onPlayClicked。
      */
     private fun applyPlayState(running: Boolean) {
-        val play = playButton ?: return
+        // 优先取当前真实挂载的工具条第 1 个按钮，而不是缓存引用：
+        // 避免缓存指向已脱离窗口的旧按钮导致「任务在跑但图标不变」（1.8.9）
+        val bar = toolbarView?.takeIf { it.isAttachedToWindow }
+        val play = (bar?.getChildAt(0) as? ImageButton) ?: playButton ?: return
         val theme = appContext?.let { Prefs.getThemeColor(it) } ?: UiStyle.PRIMARY_DARK
         play.setImageResource(if (running) R.drawable.ic_stop_bold else R.drawable.ic_play)
         play.setBackgroundResource(

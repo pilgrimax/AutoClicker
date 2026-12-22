@@ -236,16 +236,16 @@ object RecorderController {
         // 与点击器工具条互斥，避免两套标记/窗口互相干扰
         OverlayController.hideToolbar()
         if (playbackActive) exitPlaybackMode()
-        if (isPanelShowing) {
-            // 切换脚本前把未保存改动落盘，避免丢失
-            if (dirty) {
-                script?.let {
-                    ScriptStore.upsertScript(context, it)
-                    onScriptSaved?.invoke(it)
-                }
+        // 切换脚本前把未保存改动落盘，避免丢失
+        if (panelView != null && dirty) {
+            script?.let {
+                ScriptStore.upsertScript(context, it)
+                onScriptSaved?.invoke(it)
             }
-            hidePanel(stopPlayback = false)
         }
+        // 单浮窗保证（1.8.9）：无条件移除所有旧录制窗口（面板/捕获层/标记/停止按钮）
+        // 再创建唯一一个录制窗，避免重复打开叠加多个浮窗。
+        hidePanel(stopPlayback = false)
         val wm = ensureWindowManager(context)
         val app = appContext ?: context.applicationContext
         script = target
