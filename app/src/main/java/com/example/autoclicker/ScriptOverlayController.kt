@@ -8,6 +8,8 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.view.MotionEvent
+import android.util.Log
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -34,8 +36,15 @@ object ScriptOverlayController {
         val params: WindowManager.LayoutParams,
         val playButton: ImageButton,
         val nameText: TextView,
-        val rowHeightPx: Int
+        val rowHeightPx: Int,
+        var userPositioned: Boolean = false
     )
+
+    private class OverlayCreateException(message: String, cause: Throwable) :
+        RuntimeException(message, cause)
+
+    @Volatile
+    private var lastError: String? = null
 
     /** 按启动顺序保存每个已启动脚本的小浮窗，同时用于统一叠放排布。 */
     private val chips = LinkedHashMap<Long, Chip>()
@@ -83,6 +92,12 @@ object ScriptOverlayController {
      */
     fun showAll(context: Context): Boolean {
         if (!RecorderController.ensurePermissions(context)) return false
+        if (!canDrawOverlays(context)) {
+            lastError = "悬浮窗权限不可用"
+            toast(context, "$lastError，请重新授权")
+            RecorderController.openOverlaySettings(context)
+            return false
+        }
         OverlayController.hideToolbarWindowsOnly()
         val stored = ScriptStore.loadScripts(context)
         if (stored.isEmpty()) {
@@ -91,14 +106,28 @@ object ScriptOverlayController {
         }
         val storedIds = stored.map { it.id }.toSet()
         chips.keys.filter { it !in storedIds }.toList().forEach { removeChip(it) }
-        stored.forEach { ensureChip(context, it) }
+        val errors = mutableListOf<String>()
+        stored.forEach { script ->
+            val before = isShowing
+            try {
+                ensureChip(context, script)
+                if (!isShowing && !before) errors.add(script.name)
+            } catch (e: Exception) {
+                errors.add(script.name)
+                lastError = e.cause?.javaClass?.simpleName ?: e.javaClass.simpleName
+                Log.e(TAG, "create script overlay failed", e)
+                AppLog.append("脚本浮窗创建失败：$lastError")
+            }
+        }
         relayout()
         syncState()
         notifyVisibilityChanged()
-        if (!isShowing) {
-            toast(context, "脚本浮窗打开失败，请检查悬浮窗权限")
+        if (errors.isNotEmpty()) {
+            val detail = lastError?.let { "（$it）" }.orEmpty()
+            toast(context, "脚本浮窗打开失败$detail，请检查悬浮窗权限后重试")
             return false
         }
+        lastError = null
         return true
     }
 
@@ -124,7 +153,14 @@ object ScriptOverlayController {
         if (!RecorderController.ensurePermissions(context)) return
         // 与连点器工具条互斥（连点器在跑时这里会一并停止）
         OverlayController.hideToolbar()
-        ensureChip(context, script)
+        try {
+            ensureChip(context, script)
+        } catch (e: Exception) {
+            lastError = e.cause?.javaClass?.simpleName ?: e.javaClass.simpleName
+            Log.e(TAG, "launch script overlay failed", e)
+            toast(context, "脚本浮窗打开失败（$lastError），请检查悬浮窗权限")
+            return
+        }
         if (service == null) {
             toast(context, "辅助功能服务未连接，请在系统设置中重新开启「任务自动点击器」")
             RecorderController.openAccessibilitySettings(context)
@@ -205,6 +241,7 @@ object ScriptOverlayController {
             isClickable = true
             setPadding(dp(app, 4), dp(app, 2), dp(app, 2), dp(app, 2))
             setBackgroundResource(R.drawable.overlay_panel_bg)
+            contentDescription = "${script.name}脚本浮窗，按住标题可拖动"
             elevation = dp(app, 6).toFloat()
             addView(play)
             addView(name)
@@ -214,15 +251,73 @@ object ScriptOverlayController {
         val chip = Chip(script.id, row, params, play, name, dp(app, iconSize + 6))
         play.setOnClickListener { onChipPlayClicked(script.id) }
         close.setOnClickListener { onChipCloseClicked(script.id) }
-        try {
-            wm.addView(row, params)
-            chips[script.id] = chip
-            relayout()
-            notifyVisibilityChanged()
-        } catch (_: Exception) {
-            // 权限被收回等情况下静默跳过
+        makeDraggable(chip, wm)
+        val serviceContext = AutoClickAccessibilityService.instance
+        val attempts = listOf(wm) + listOfNotNull(
+            serviceContext?.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        ).distinctBy { it === wm }
+        var failure: Throwable? = null
+        for (manager in attempts) {
+            try {
+                manager.addView(row, params)
+                chips[script.id] = chip
+                relayout()
+                notifyVisibilityChanged()
+                return chip
+            } catch (e: Exception) {
+                failure = e
+                // 某些厂商只允许由辅助功能服务创建应用悬浮窗，
+                // 第一次失败后用服务上下文再试一次，不静默吞掉最终异常。
+                if (manager === attempts.last()) break
+            }
         }
-        return chip
+        val cause = failure ?: IllegalStateException("没有可用的 WindowManager")
+        throw OverlayCreateException("添加脚本浮窗失败", cause)
+    }
+
+    /** 按住浮窗的空白/标题区域拖动；子按钮消费自己的触摸，不会误触拖动。 */
+    private fun makeDraggable(chip: Chip, wm: WindowManager) {
+        var downX = 0f
+        var downY = 0f
+        var startX = 0
+        var startY = 0
+        var dragging = false
+        chip.view.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    startX = chip.params.x
+                    startY = chip.params.y
+                    dragging = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downX
+                    val dy = event.rawY - downY
+                    if (!dragging && (kotlin.math.abs(dx) > dp(chip.view.context, 4) ||
+                            kotlin.math.abs(dy) > dp(chip.view.context, 4))) {
+                        dragging = true
+                    }
+                    if (dragging) {
+                        val (screenW, screenH) = ScreenSize.realSize(chip.view.context)
+                        val maxX = (screenW - chip.view.width).coerceAtLeast(0)
+                        val maxY = (screenH - chip.view.height).coerceAtLeast(0)
+                        chip.params.x = (startX + dx.toInt()).coerceIn(0, maxX)
+                        chip.params.y = (startY + dy.toInt()).coerceIn(0, maxY)
+                        chip.userPositioned = true
+                        try { wm.updateViewLayout(chip.view, chip.params) }
+                        catch (e: Exception) { Log.w(TAG, "drag update failed", e) }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    dragging = false
+                    true
+                }
+                else -> false
+            }
+        }
     }
 
     /** 把所有脚本小浮窗垂直紧挨叠放在屏幕左侧，保证「在一起」。 */
@@ -234,9 +329,11 @@ object ScriptOverlayController {
         chips.keys.filter { id -> chips[id]?.view?.isAttachedToWindow != true }.toList()
             .forEach { chips.remove(it) }
         chips.values.forEach { chip ->
-            chip.params.x = dp(context, 6)
-            chip.params.y = y
-            try { wm.updateViewLayout(chip.view, chip.params) } catch (_: Exception) {}
+            if (!chip.userPositioned) {
+                chip.params.x = dp(context, 6)
+                chip.params.y = y
+                try { wm.updateViewLayout(chip.view, chip.params) } catch (_: Exception) {}
+            }
             y += chip.rowHeightPx + gap
         }
         notifyVisibilityChanged()
@@ -272,13 +369,26 @@ object ScriptOverlayController {
 
     /** 运行期守护：确认当前正在工作的脚本小浮窗真实挂着，必要时重建整组。 */
     fun ensureRunningChip(context: Context): Boolean {
-        if (chips.isEmpty()) return false
-        if (chips.values.any { it.view.isAttachedToWindow }) return true
-        // 全部脱离窗口：尝试用已知脚本重建
+        val activeId = AutoClickAccessibilityService.instance?.activeScriptId ?: 0L
+        if (activeId == 0L) return isShowing
+        if (chips[activeId]?.view?.isAttachedToWindow == true) return true
+        // 正在工作的窗口丢失时优先重建它；其它窗口正常不能代替停止入口。
+        try {
+            ScriptStore.findScript(context, activeId)?.let { ensureChip(context, it) }
+        } catch (e: Exception) {
+            lastError = e.cause?.javaClass?.simpleName ?: e.javaClass.simpleName
+            Log.e(TAG, "restore active script overlay failed", e)
+        }
+        if (chips[activeId]?.view?.isAttachedToWindow == true) return true
         val known = chips.keys.toList()
         hideAll()
         known.forEach { id ->
-            ScriptStore.findScript(context, id)?.let { ensureChip(context, it) }
+            try {
+                ScriptStore.findScript(context, id)?.let { ensureChip(context, it) }
+            } catch (e: Exception) {
+                lastError = e.cause?.javaClass?.simpleName ?: e.javaClass.simpleName
+                Log.e(TAG, "restore script overlay failed", e)
+            }
         }
         val ok = chips.values.any { it.view.isAttachedToWindow }
         if (ok) syncState()
@@ -302,4 +412,6 @@ object ScriptOverlayController {
     private fun toast(context: Context, message: String) {
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
     }
+
+    private const val TAG = "ScriptOverlay"
 }

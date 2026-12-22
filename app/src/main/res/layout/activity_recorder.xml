@@ -39,7 +39,7 @@
             android:orientation="vertical" android:padding="@dimen/page_padding">
             <TextView style="@style/TextAppearance.AutoClicker.Secondary" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:background="@drawable/status_bg" android:padding="12dp"
-                android:text="点右下加号新建脚本，打开录制窗可录制手势或手动添加步骤。点「启动」打开脚本浮窗，再在对应脚本小浮窗内播放、停止或关闭；同一时间只运行一个脚本。" />
+                android:text="点右下加号新建脚本，打开录制窗可录制手势或手动添加步骤。点「启动」打开脚本浮窗，再在对应脚本小浮窗内播放、停止或关闭；按住脚本名可拖动浮窗。同一时间只运行一个脚本。" />
             <Button android:id="@+id/launch_button" android:layout_width="match_parent" android:layout_height="48dp"
                 android:layout_marginTop="10dp" android:background="@drawable/btn_green"
                 android:text="启动" android:textColor="#FFFFFF" android:visibility="gone" />
