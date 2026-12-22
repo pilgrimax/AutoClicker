@@ -663,18 +663,13 @@ object RecorderController {
             return
         }
         if (!ensurePermissions(context)) return
-        if (service == null) {
-            // 设置里已开启但服务未连接（被系统杀掉等），跳无障碍页重开
-            toast(context, "辅助功能服务未连接，请在系统设置中重新开启「任务自动点击器」")
-            openAccessibilitySettings(context)
-            return
-        }
         val current = script ?: return
         if (current.actions.isEmpty()) {
             toast(context, "没有动作，先录制或点加号手动添加")
             return
         }
-        service.startScript(current)
+        // 与列表按钮、定时任务一致：先显示该脚本的浮窗行，再在浮窗行里启停
+        ScriptOverlayController.startScriptInOverlay(context, current)
     }
 
     /**
@@ -891,8 +886,8 @@ object RecorderController {
         }
         playbackActive = true
         // 停止按钮每次重建，保证它确实挂在屏幕上（旧引用可能已被移除）。
-        // 1.9.0：若由脚本小浮窗承载停止入口（列表点 ▶ 启动），不再额外
-        // 显示底部停止按钮，屏幕上只保留叠在一起的脚本小浮窗。
+        // 1.9.0：若由脚本浮窗组承载启停入口，不再额外显示底部停止按钮，
+        // 屏幕上只保留叠在一起的脚本浮窗行。
         removeStopButton()
         if (!ScriptOverlayController.isShowing) {
             ensureStopButton(app)
@@ -960,6 +955,8 @@ object RecorderController {
         }
         panelHiddenForPlayback = false
         if (panelView != null) {
+            // 录制窗恢复后由录制窗自己的播放键继续控制，收起脚本浮窗组避免两层浮窗重叠
+            ScriptOverlayController.hideAll()
             refreshPanel(null)
             refreshMarkers()
         }

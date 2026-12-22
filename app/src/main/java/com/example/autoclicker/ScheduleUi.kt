@@ -276,8 +276,8 @@ object ScheduleUi {
         refreshPreview()
         container.addView(previewText)
         container.addView(TextView(context).apply {
-            text = "到点自动执行该脚本；今天该时刻已过则顺延到明天。" +
-                "定时执行需要亮屏解锁。"
+            text = "到点自动显示该脚本浮窗并开始执行；停止和关闭都在浮窗内操作。" +
+                "今天该时刻已过则顺延到明天，定时执行需要亮屏解锁。"
             textSize = 12f
             setTextColor(UiStyle.TEXT_SECONDARY)
         })

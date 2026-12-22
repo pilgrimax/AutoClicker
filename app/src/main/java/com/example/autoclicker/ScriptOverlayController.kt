@@ -17,8 +17,9 @@ import android.widget.Toast
 
 /**
  * 录制器脚本浮窗组（1.9.7）：所有脚本行放在同一个悬浮 Window 内。
- * App 启动按钮只显示/关闭整组；每个脚本在自己的行内启停或关闭。
+ * 控制口：列表按钮/定时任务只显示对应脚本行，脚本启停与关闭都在浮窗行内完成。
  * 按住标题、空白或任意脚本行拖动时，整组一起移动。
+ * 列表变化时只同步已显示的行（改名/删除），不自动添加未选择的脚本。
  */
 object ScriptOverlayController {
 
@@ -38,8 +39,6 @@ object ScriptOverlayController {
 
     val isShowing: Boolean
         get() = container != null
-
-    var onVisibilityChanged: ((Boolean) -> Unit)? = null
 
     fun canDrawOverlays(context: Context): Boolean = Settings.canDrawOverlays(context)
 
@@ -173,7 +172,6 @@ object ScriptOverlayController {
                 manager.addView(root, params)
                 container = root
                 makeDraggable(root, params, manager)
-                notifyVisibilityChanged()
                 return true
             } catch (e: Exception) {
                 cause = e
@@ -186,31 +184,22 @@ object ScriptOverlayController {
         return false
     }
 
-    fun hideAllAndStop() {
+    /**
+     * 显示脚本浮窗行并启动该脚本：录制器列表、录制窗播放按钮和定时任务共用。
+     * 所有脚本任务都必须先有对应的浮窗行作为启停入口，停止/关闭只在浮窗行上操作；
+     * 浮窗无法显示时不启动，避免出现没有停止入口的任务。
+     */
+    fun startScriptInOverlay(context: Context, script: RecordScript): Boolean {
+        if (!showScript(context, script)) return false
         val service = AutoClickAccessibilityService.instance
-        if (service?.isRunning == true && service.activeScriptId != 0L) {
-            service.stopTask(notify = true, returnToStart = false)
-        }
-        hideAll()
-    }
-
-    fun launchScript(context: Context, script: RecordScript) {
-        val service = AutoClickAccessibilityService.instance
-        if (service?.isRunning == true && service.activeScriptId == script.id) {
-            service.stopTask()
-            syncState()
-            return
-        }
-        if (!RecorderController.ensurePermissions(context)) return
-        OverlayController.hideToolbar()
-        if (!showScript(context, script)) return
         if (service == null) {
             toast(context, "辅助功能服务未连接，请在系统设置中重新开启")
             RecorderController.openAccessibilitySettings(context)
-            return
+            return false
         }
         service.startScript(script)
         syncState()
+        return true
     }
 
     fun onChipPlayClicked(scriptId: Long) {
@@ -332,11 +321,6 @@ object ScriptOverlayController {
         }
         container = null
         chips.clear()
-        notifyVisibilityChanged()
-    }
-
-    private fun notifyVisibilityChanged() {
-        mainHandler.post { onVisibilityChanged?.invoke(isShowing) }
     }
 
     private fun toast(context: Context, message: String) {

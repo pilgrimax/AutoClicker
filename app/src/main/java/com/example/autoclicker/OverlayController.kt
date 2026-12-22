@@ -73,10 +73,6 @@ object OverlayController {
     val isToolbarShowing: Boolean
         get() = toolbarVisible
 
-    // 兼容旧调用名
-    val isControlShowing: Boolean
-        get() = isToolbarShowing
-
     private fun clearToolbarRefs() {
         toolbarView = null
         toolbarParams = null
@@ -172,12 +168,6 @@ object OverlayController {
             }
         }
         syncHideButton()
-    }
-
-    fun hideMarkers() {
-        dismissStepMenu()
-        val wm = windowManager ?: return
-        clearMarkers(wm)
     }
 
     private fun clearMarkers(wm: WindowManager) {
@@ -402,10 +392,6 @@ object OverlayController {
         val step = ClickStep(x = screenWidth / 2, y = screenHeight / 2)
         Prefs.saveSteps(context, listOf(step))
     }
-
-    // 兼容旧调用名
-    fun showControl(context: Context): Boolean = showToolbar(context)
-    fun hideControl() = hideToolbar()
 
     private fun onPlayClicked() {
         val context = appContext ?: return

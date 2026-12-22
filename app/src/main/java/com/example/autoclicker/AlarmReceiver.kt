@@ -84,7 +84,14 @@ class AlarmReceiver : BroadcastReceiver() {
                     Prefs.saveConfig(context, config)
                 }
                 // 定时启动也要弹出悬浮工具条，否则没法停止（1.7.8）
-                OverlayController.showToolbar(context)
+                if (!OverlayController.showToolbar(context)) {
+                    showNotification(
+                        context,
+                        "悬浮窗无法显示",
+                        "定时连点器的工具条无法显示，请检查悬浮窗权限后重试。"
+                    )
+                    return
+                }
                 service.startTask(config)
             }
         }
@@ -113,6 +120,14 @@ class AlarmReceiver : BroadcastReceiver() {
                 "定时脚本「${script.name}」还没有录制动作，请先录制。"
             )
             else -> {
+                if (!ScriptOverlayController.canDrawOverlays(context)) {
+                    showNotification(
+                        context,
+                        "悬浮窗权限未开启",
+                        "定时脚本需要在脚本浮窗中显示并控制，请先授予悬浮窗权限。"
+                    )
+                    return
+                }
                 val powerManager =
                     context.getSystemService(PowerManager::class.java)
                 val wakeLock = powerManager.newWakeLock(
@@ -120,7 +135,14 @@ class AlarmReceiver : BroadcastReceiver() {
                     "AutoClicker:alarm"
                 )
                 wakeLock.acquire(10_000L)
-                service.startScript(script)
+                // 与手动启动一致：先显示该脚本的浮窗行，停止/关闭都在浮窗行操作
+                if (!ScriptOverlayController.startScriptInOverlay(context, script)) {
+                    showNotification(
+                        context,
+                        "定时脚本未启动",
+                        "脚本「${script.name}」的浮窗无法显示，请检查悬浮窗权限后重试。"
+                    )
+                }
             }
         }
     }

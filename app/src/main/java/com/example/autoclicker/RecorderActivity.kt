@@ -52,10 +52,6 @@ class RecorderActivity : Activity() {
                 AppLog.append(message)
                 binding.statusText.text = message
             }
-            // 播放/停止状态变化时刷新列表里的播放/暂停图标
-            if (::adapter.isInitialized) {
-                adapter.notifyDataSetChanged()
-            }
         }
     }
 
@@ -73,7 +69,6 @@ class RecorderActivity : Activity() {
         }
 
         binding.newScriptButton.setOnClickListener { createScript() }
-        ScriptOverlayController.onVisibilityChanged = null
         binding.welcomePermissionButton.setOnClickListener {
             if (!RecorderController.isAccessibilityEnabled(this)) {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -129,7 +124,6 @@ class RecorderActivity : Activity() {
 
     override fun onDestroy() {
         uiSyncHandler.removeCallbacks(uiSyncRunnable)
-        ScriptOverlayController.onVisibilityChanged = null
         RecorderController.onScriptSaved = null
         if (receiverRegistered) {
             unregisterReceiver(statusReceiver)
