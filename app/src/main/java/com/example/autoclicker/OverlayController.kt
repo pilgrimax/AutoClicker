@@ -43,8 +43,12 @@ object OverlayController {
 
     private var toolbarView: LinearLayout? = null
     private var toolbarParams: WindowManager.LayoutParams? = null
-    private var playButton: OverlayActionButton? = null
+    private var playButton: ImageButton? = null
     private var hideButton: ImageButton? = null
+
+    @Volatile
+    private var toolbarVisible = false
+    private var publishedRunning = false
 
     /**
      * 本控制器加到 WindowManager 的所有窗口（工具条/菜单/准星）。
@@ -58,21 +62,16 @@ object OverlayController {
     /** 工具条显示/隐藏变化时回调（主界面同步「启动/关闭」按钮）。 */
     var onToolbarVisibilityChanged: ((Boolean) -> Unit)? = null
 
+    /** 连点器任务开始/停止变化时回调（主界面同步「停止」按钮）。 */
+    var onTaskRunningChanged: ((Boolean) -> Unit)? = null
+
     /**
      * 工具条是否「真正挂在屏幕上」。不能用 toolbarView != null 判断：
      * 系统回收悬浮窗或权限被收回后，View 引用仍在但已脱离 WindowManager，
      * 看起来有浮窗实际点不到，任务却还在跑（1.8.6 修复）。
      */
     val isToolbarShowing: Boolean
-        get() {
-            val view = toolbarView
-            if (view == null) return false
-            if (!view.isAttachedToWindow) {
-                clearToolbarRefs()
-                return false
-            }
-            return true
-        }
+        get() = toolbarVisible
 
     // 兼容旧调用名
     val isControlShowing: Boolean
@@ -97,7 +96,12 @@ object OverlayController {
      * 保证屏幕上连点器工具条永远只有一个（1.8.9）。
      */
     private fun removeAllWindows() {
+        toolbarVisible = false
         val wm = windowManager
+        // 工具条显式移除，不能只依赖 ownedWindows：旧窗口残留时也必须彻底关闭。
+        toolbarView?.let { view ->
+            try { wm?.removeView(view) } catch (_: Exception) {}
+        }
         stepMenuView?.let { view ->
             stepMenuView = null
             try { wm?.removeView(view) } catch (_: Exception) {}
@@ -237,8 +241,9 @@ object OverlayController {
      * 避免自愈连点器浮窗时把当前连点器任务自己停掉。
      */
     fun ensureToolbar(context: Context): Boolean {
-        // 已真实挂载时零开销返回，避免每秒重建准星打断拖动
-        if (isToolbarShowing) return true
+        // 已真实挂载时零开销返回，避免每秒重建准星打断拖动。
+        // 不能用纯逻辑可见标志判断：窗口被系统回收时仍需自动重建。
+        if (toolbarVisible && toolbarView?.isAttachedToWindow == true) return true
         return showToolbar(context, stopRecorderPlayback = false)
     }
 
@@ -277,11 +282,7 @@ object OverlayController {
             UiStyle.iconButton(app, iconRes, desc, sizeDp = btnSize,
                 iconPaddingDp = btnSize / 4)
 
-        val play = OverlayActionButton(
-            app, OverlayActionButton.Action.PLAY_STOP
-        ).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(app, btnSize), dp(app, btnSize))
-        }
+        val play = toolButton(R.drawable.ic_play, "开始连点器")
         val add = toolButton(R.drawable.ic_plus, "添加功能（点击/滑动/双击/长按/按键）")
         // 皮肤主题色同时作用于加号按钮，切换皮肤一眼可见
         add.setColorFilter(Prefs.getThemeColor(app))
@@ -289,16 +290,14 @@ object OverlayController {
         val gear = toolButton(R.drawable.ic_settings, "设置")
         val hide = toolButton(R.drawable.ic_eye, "显示/隐藏标记")
         val move = toolButton(R.drawable.ic_drag, "移动工具条")
-        val close = OverlayActionButton(
-            app, OverlayActionButton.Action.CLOSE
-        ).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(app, btnSize), dp(app, btnSize))
-        }
+        val close = toolButton(R.drawable.ic_close, "关闭悬浮窗")
 
+        play.setOnClickListener { playFromButton() }
         add.setOnClickListener { showAddMenu() }
         remove.setOnClickListener { onRemovePointClicked() }
         gear.setOnClickListener { onGearClicked() }
         hide.setOnClickListener { onHideClicked() }
+        close.setOnClickListener { closeFromButton() }
         move.setOnTouchListener(DragListener(wm, bar, params))
 
         bar.addView(play)
@@ -314,6 +313,7 @@ object OverlayController {
             registerWindow(bar)
             toolbarView = bar
             toolbarParams = params
+            toolbarVisible = true
             playButton = play
             hideButton = hide
             // 工具条刚挂载就按服务真实运行状态对齐首按钮：
@@ -326,6 +326,7 @@ object OverlayController {
             onToolbarVisibilityChanged?.invoke(true)
             true
         } catch (_: Exception) {
+            toolbarVisible = false
             clearToolbarRefs()
             false
         }
@@ -687,12 +688,25 @@ object OverlayController {
      * 点击行为见 onPlayClicked。
      */
     private fun applyPlayState(running: Boolean) {
-        val bar = toolbarView?.takeIf { it.isAttachedToWindow }
-        val play = (bar?.getChildAt(0) as? OverlayActionButton) ?: playButton ?: return
-        play.setRunning(running)
+        val play = playButton ?: return
+        val theme = appContext?.let { Prefs.getThemeColor(it) } ?: UiStyle.PRIMARY_DARK
+        // 真机验证 ImageButton 可点击；图标、背景、着色三项一起切换并强制重绘。
+        play.setImageResource(if (running) R.drawable.ic_stop_bold else R.drawable.ic_play)
+        play.setBackgroundResource(
+            if (running) R.drawable.overlay_stop_bg else R.drawable.icon_btn_bg
+        )
+        play.setColorFilter(if (running) UiStyle.WHITE else theme)
+        play.contentDescription = if (running) "停止连点器" else "开始连点器"
+        play.isSelected = running
+        play.refreshDrawableState()
+        play.invalidate()
+        if (publishedRunning != running) {
+            publishedRunning = running
+            onTaskRunningChanged?.invoke(running)
+        }
     }
 
-    /** 自绘按钮的直接动作入口；不再经过 ImageButton 的图片替换与点击代理。 */
+    /** 普通 ImageButton 的直接动作入口，与眼睛按钮使用同一套系统点击路径。 */
     fun playFromButton() {
         AppLog.append("浮窗动作：服务运行状态=${AutoClickAccessibilityService.instance?.isRunning}")
         onPlayClicked()
@@ -707,10 +721,17 @@ object OverlayController {
     private fun syncHideButton() {
         val context = appContext ?: return
         val showing = Prefs.getShowClickerMarkers(context)
-        hideButton?.setColorFilter(
-            if (showing) UiStyle.ICON_TINT else UiStyle.TEXT_SECONDARY
+        // 不只改透明度：直接换成带斜线的“隐藏眼睛”，状态一眼可辨。
+        hideButton?.setImageResource(
+            if (showing) R.drawable.ic_eye else R.drawable.ic_eye_off
         )
-        hideButton?.alpha = if (showing) 1f else 0.45f
+        hideButton?.setColorFilter(
+            if (showing) UiStyle.ICON_TINT else UiStyle.DANGER
+        )
+        hideButton?.alpha = 1f
+        hideButton?.contentDescription =
+            if (showing) "隐藏连点器点位" else "显示连点器点位"
+        hideButton?.invalidate()
     }
 
     private fun toast(context: Context, message: String) {

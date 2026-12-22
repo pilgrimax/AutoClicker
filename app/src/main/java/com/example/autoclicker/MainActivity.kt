@@ -65,6 +65,14 @@ class MainActivity : Activity() {
     private var updateInProgress = false
     // 已下载完成、等待安装的更新包；此时「检查更新」按钮显示为「继续安装」
     private var pendingCachedUpdate: AppUpdater.CachedUpdate? = null
+    private val uiSyncHandler = Handler(Looper.getMainLooper())
+    private val uiSyncRunnable = object : Runnable {
+        override fun run() {
+            // 兜底刷新：即使 ROM 丢回调，按钮也会在 1 秒内跟随真实浮窗/任务状态。
+            updateLaunchButton(OverlayController.isToolbarShowing)
+            uiSyncHandler.postDelayed(this, 1000L)
+        }
+    }
 
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -74,6 +82,7 @@ class MainActivity : Activity() {
             if (!message.isNullOrBlank()) {
                 appendStatus(message)
             }
+            runOnUiThread { updateLaunchButton(OverlayController.isToolbarShowing) }
         }
     }
 
@@ -196,6 +205,9 @@ class MainActivity : Activity() {
         binding.customUiButton.setOnClickListener { showCustomUi() }
         OverlayController.onToolbarVisibilityChanged = { showing ->
             runOnUiThread { updateLaunchButton(showing) }
+        }
+        OverlayController.onTaskRunningChanged = { running ->
+            runOnUiThread { updateLaunchButton(OverlayController.isToolbarShowing, running) }
         }
         updateLaunchButton(OverlayController.isToolbarShowing)
         binding.menuButton.setOnClickListener { view -> showMoreMenu(view) }
@@ -332,19 +344,36 @@ class MainActivity : Activity() {
      * 两项权限都具备才显示；点「启动」出现浮窗后按钮变红色「关闭」，
      * 点浮窗 × 关闭浮窗并停止连点器后按钮变回绿色「启动」。
      */
-    private fun updateLaunchButton(showing: Boolean) {
+    private fun updateLaunchButton(
+        showing: Boolean,
+        running: Boolean = AutoClickAccessibilityService.instance?.isRunning == true
+    ) {
         val ready = isAccessibilityEnabled() && OverlayController.canDrawOverlays(this)
         binding.launchButton.visibility = if (ready) View.VISIBLE else View.GONE
-        binding.launchButton.text = if (showing) "关闭" else "启动"
+        binding.launchButton.text = when {
+            running -> "停止"
+            showing -> "关闭"
+            else -> "启动"
+        }
         binding.launchButton.setBackgroundResource(
-            if (showing) R.drawable.btn_red else R.drawable.btn_green
+            if (showing || running) R.drawable.btn_red else R.drawable.btn_green
         )
+        binding.launchButton.contentDescription = when {
+            running -> "停止连点器"
+            showing -> "关闭连点器悬浮窗"
+            else -> "启动连点器"
+        }
     }
 
     /** 启动/关闭连点器悬浮工具条；缺权限直接跳对应授权页。 */
     private fun toggleClickerToolbar() {
-        if (OverlayController.isToolbarShowing) {
+        if (AutoClickAccessibilityService.instance?.isRunning == true) {
             AutoClickAccessibilityService.instance?.stopTask()
+            appendStatus("连点器已停止")
+            updateLaunchButton(OverlayController.isToolbarShowing, false)
+            return
+        }
+        if (OverlayController.isToolbarShowing) {
             OverlayController.hideToolbar()
             appendStatus("连点器悬浮窗已关闭")
             return
@@ -1294,17 +1323,24 @@ class MainActivity : Activity() {
         super.onResume()
         // 录制器页可能新建/改过脚本或定时，回来统一刷新
         reloadFromPrefs()
+        updateLaunchButton(OverlayController.isToolbarShowing)
+        uiSyncHandler.removeCallbacks(uiSyncRunnable)
+        uiSyncHandler.postDelayed(uiSyncRunnable, 1000L)
     }
 
     override fun onPause() {
         super.onPause()
-        // 页面不在前台时停刷倒计时，onResume 的刷新会重新启动
+        // 页面不在前台时停刷倒计时和状态兜底，onResume 的刷新会重新启动
         countdownHandler.removeCallbacks(countdownRunnable)
+        uiSyncHandler.removeCallbacks(uiSyncRunnable)
     }
 
 
     override fun onDestroy() {
         countdownHandler.removeCallbacks(countdownRunnable)
+        uiSyncHandler.removeCallbacks(uiSyncRunnable)
+        OverlayController.onToolbarVisibilityChanged = null
+        OverlayController.onTaskRunningChanged = null
         updateDialog?.dismiss()
         logDialog?.dismiss()
         if (receiverRegistered) {
