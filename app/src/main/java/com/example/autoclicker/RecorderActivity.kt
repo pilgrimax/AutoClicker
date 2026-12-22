@@ -64,11 +64,19 @@ class RecorderActivity : Activity() {
         }
 
         binding.newScriptButton.setOnClickListener { createScript() }
-        binding.recorderOverlayPermissionButton.setOnClickListener {
-            openOverlayPermissionSettings()
+        binding.welcomePermissionButton.setOnClickListener {
+            if (!RecorderController.isAccessibilityEnabled(this)) {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } else {
+                openOverlayPermissionSettings()
+            }
         }
-        binding.recorderAccessibilityButton.setOnClickListener {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        binding.welcomeGuideButton.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("新手指南")
+                .setMessage("1. 点权限按钮开启辅助功能，并按提示授予悬浮窗权限。\n\n2. 点右下角加号新建脚本，点脚本行打开录制窗。\n\n3. 可录制手势，也可在录制窗手动添加点击、滑动步骤。\n\n4. 保存后点脚本右侧播放按钮运行；同一时间只运行一个脚本。")
+                .setPositiveButton("知道了", null)
+                .show()
         }
         binding.menuButton.setOnClickListener { view ->
             MenuHelper.showMoreMenu(
@@ -127,13 +135,15 @@ class RecorderActivity : Activity() {
     private fun updatePermissionGating() {
         val overlay = RecorderController.canDrawOverlays(this)
         val accessibility = RecorderController.isAccessibilityEnabled(this)
-        binding.permissionPanel.visibility =
-            if (overlay && accessibility) View.GONE else View.VISIBLE
-        binding.recorderOverlayPermissionButton.visibility =
-            if (overlay) View.GONE else View.VISIBLE
-        binding.recorderAccessibilityButton.visibility =
-            if (accessibility) View.GONE else View.VISIBLE
-        binding.newScriptButton.visibility = if (overlay) View.VISIBLE else View.GONE
+        val ready = overlay && accessibility
+        binding.welcomePanel.visibility = if (ready) View.GONE else View.VISIBLE
+        binding.recorderContent.visibility = if (ready) View.VISIBLE else View.GONE
+        binding.welcomePermissionButton.text = if (accessibility) {
+            "授予悬浮窗权限"
+        } else {
+            "设置辅助功能权限"
+        }
+        binding.newScriptButton.visibility = if (ready) View.VISIBLE else View.GONE
         adapter.notifyDataSetChanged()
     }
 

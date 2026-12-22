@@ -21,6 +21,36 @@
     <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:fillViewport="true">
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:padding="@dimen/page_padding">
+            <LinearLayout android:id="@+id/welcome_panel" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical" android:visibility="gone">
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center"
+                    android:text="Welcome!" android:textColor="@color/primary_dark" android:textSize="28sp" />
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp"
+                    android:lineSpacingExtra="3dp" android:text="自动点击功能实现需要部分系统权限的支持，请您授予相应的权限"
+                    android:textColor="@color/text_primary" android:textSize="16sp" />
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp"
+                    android:text="点权限申请按钮，找到 任务自动点击器 并授予权限" android:textColor="@color/text_secondary" android:textSize="14sp" />
+                <Button android:id="@+id/welcome_guide_button" android:layout_width="match_parent" android:layout_height="52dp"
+                    android:layout_marginTop="20dp" android:background="@drawable/btn_tint" android:text="新手指南"
+                    android:textColor="@color/primary_dark" />
+                <Button android:id="@+id/welcome_permission_button" android:layout_width="match_parent" android:layout_height="52dp"
+                    android:layout_marginTop="10dp" android:background="@drawable/btn_tint" android:text="设置辅助功能权限"
+                    android:textColor="@color/primary_dark" />
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="24dp" android:gravity="center_vertical" android:orientation="horizontal">
+                    <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                        android:text="跨应用支持" android:textColor="@color/text_primary" android:textSize="17sp" />
+                    <Switch android:id="@+id/welcome_cross_app_switch" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+                </LinearLayout>
+                <Button android:id="@+id/welcome_custom_ui_button" android:layout_width="match_parent" android:layout_height="50dp"
+                    android:layout_marginTop="12dp" android:background="@drawable/btn_tint" android:text="自定义 UI"
+                    android:textColor="@color/primary_dark" />
+                <Button android:id="@+id/welcome_faq_button" android:layout_width="match_parent" android:layout_height="50dp"
+                    android:layout_marginTop="10dp" android:background="@drawable/btn_tint" android:text="常见问题"
+                    android:textColor="@color/primary_dark" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/clicker_content" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical">
             <Button android:id="@+id/launch_button" android:layout_width="match_parent" android:layout_height="60dp"
                 android:background="@drawable/btn_green" android:fontFamily="sans-serif-medium"
                 android:text="启动连点器" android:textColor="#FFFFFF" android:textSize="19sp" />
@@ -152,6 +182,7 @@
                     android:text="未设置定时；今天该时刻已过则顺延到明天，定时执行需要亮屏解锁。" /><Button android:id="@+id/schedule_button" android:layout_width="match_parent" android:layout_height="46dp"
                 android:layout_marginTop="8dp" android:background="@drawable/btn_tint" android:text="设置定时开始" android:textColor="@color/primary_dark" /><Button android:id="@+id/cancel_schedule_button" android:layout_width="match_parent" android:layout_height="46dp"
                 android:layout_marginTop="8dp" android:background="@drawable/btn_outline_danger" android:text="取消定时" android:textColor="@color/danger" />
+            </LinearLayout>
             </LinearLayout>
         </LinearLayout>
     </ScrollView>

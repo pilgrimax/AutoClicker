@@ -230,6 +230,20 @@ class MainActivity : Activity() {
         binding.scheduleAccessibilityButton.setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
+        binding.welcomePermissionButton.setOnClickListener {
+            if (!isAccessibilityEnabled()) {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } else {
+                openOverlayPermissionSettings()
+            }
+        }
+        binding.welcomeGuideButton.setOnClickListener { showWelcomeGuide() }
+        binding.welcomeCustomUiButton.setOnClickListener { showCustomUi() }
+        binding.welcomeFaqButton.setOnClickListener { showFaq() }
+        binding.welcomeCrossAppSwitch.isChecked = Prefs.getCrossApp(this)
+        binding.welcomeCrossAppSwitch.setOnCheckedChangeListener { _, checked ->
+            Prefs.saveCrossApp(this, checked)
+        }
 
         binding.clockOverlaySwitch.setOnCheckedChangeListener { _, checked ->
             if (!suppressClockSwitch) {
@@ -1113,10 +1127,26 @@ class MainActivity : Activity() {
         }
     }
 
-    /** 缺权限隐藏依赖功能，原位显示授权跳转；授权返回后自动恢复。 */
+    private fun showWelcomeGuide() {
+        AlertDialog.Builder(this)
+            .setTitle("新手指南")
+            .setMessage("1. 点本页权限按钮，前往系统设置开启辅助功能；按提示再授予悬浮窗权限。\n\n2. 回到连点器点「启动」，拖动准星到需要点击的位置。\n\n3. 点悬浮工具条首按钮开始，停止时该按钮显示停止方块；点 × 直接关闭并停止。\n\n4. 录制器可新建脚本，录制手势或手动添加点击、滑动步骤；同一时间只运行一个脚本。")
+            .setPositiveButton("知道了", null)
+            .show()
+    }
+
+    /** 无权限时显示简洁欢迎页；两项权限齐备后恢复完整功能页。 */
     private fun updatePermissionGating() {
         val overlayGranted = OverlayController.canDrawOverlays(this)
         val accessibilityEnabled = isAccessibilityEnabled()
+        val ready = overlayGranted && accessibilityEnabled
+        binding.welcomePanel.visibility = if (ready) View.GONE else View.VISIBLE
+        binding.clickerContent.visibility = if (ready) View.VISIBLE else View.GONE
+        binding.welcomePermissionButton.text = if (accessibilityEnabled) {
+            "授予悬浮窗权限"
+        } else {
+            "设置辅助功能权限"
+        }
         binding.clockCard.visibility = if (overlayGranted) View.VISIBLE else View.GONE
         binding.clockOverlayPermissionButton.visibility =
             if (overlayGranted) View.GONE else View.VISIBLE
