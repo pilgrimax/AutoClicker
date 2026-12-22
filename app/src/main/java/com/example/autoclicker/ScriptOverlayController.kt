@@ -32,7 +32,6 @@ object ScriptOverlayController {
     )
 
     private val chips = LinkedHashMap<Long, Chip>()
-    private val dismissedIds = mutableSetOf<Long>()
     private var windowManager: WindowManager? = null
     private var appContext: Context? = null
     private var container: LinearLayout? = null
@@ -70,41 +69,42 @@ object ScriptOverlayController {
         y = dp(context, 140)
     }
 
-    /** App 启动按钮：只打开脚本浮窗组，不运行脚本。每次打开重新显示全部脚本。 */
-    fun showAll(context: Context): Boolean {
+    /**
+     * 脚本列表按钮：只显示该脚本对应的浮窗行，不启动任务。
+     * 已显示其它脚本时追加到同一浮窗组；× 关闭后的脚本可由列表按钮重新显示。
+     */
+    fun showScript(context: Context, script: RecordScript): Boolean {
         if (!RecorderController.ensurePermissions(context)) return false
         if (!canDrawOverlays(context)) {
             toast(context, "悬浮窗权限不可用，请重新授权")
             RecorderController.openOverlaySettings(context)
             return false
         }
-        val stored = ScriptStore.loadScripts(context)
-        if (stored.isEmpty()) {
-            toast(context, "还没有脚本，请先新建并添加动作")
-            return false
-        }
         OverlayController.hideToolbarWindowsOnly()
-        dismissedIds.clear()
-        return syncRowsAndEnsureContainer(context, stored)
+        if (!ensureContainer(context)) return false
+        val stored = ScriptStore.loadScripts(context)
+        val fresh = stored.firstOrNull { it.id == script.id } ?: script
+        syncRows(stored)
+        if (!chips.containsKey(fresh.id)) {
+            addRow(context.applicationContext, fresh)
+        }
+        syncState()
+        return true
     }
 
-    /** 列表变化时只更新现有浮窗组；× 关闭过的脚本不会因此自动重新出现。 */
+    /** 列表变化时只更新已显示的脚本名并移除已删除脚本，不自动添加未显示的脚本。 */
     fun syncScripts(context: Context) {
         if (!isShowing) return
-        syncRows(context, ScriptStore.loadScripts(context))
+        val stored = ScriptStore.loadScripts(context)
+        syncRows(stored)
+        if (chips.isEmpty()) hideAll()
     }
 
-    private fun syncRows(context: Context, stored: List<RecordScript>) {
-        val storedIds = stored.map { it.id }.toSet()
-        chips.keys.filter { it !in storedIds }.toList().forEach { removeRow(it) }
-        stored.forEach { script ->
-            if (script.id in dismissedIds) return@forEach
-            val old = chips[script.id]
-            if (old != null) {
-                old.nameText.text = script.name
-            } else {
-                addRow(context.applicationContext, script)
-            }
+    private fun syncRows(stored: List<RecordScript>) {
+        val byId = stored.associateBy { it.id }
+        chips.keys.filter { it !in byId }.toList().forEach { removeRow(it) }
+        chips.values.forEach { chip ->
+            byId[chip.scriptId]?.let { chip.nameText.text = it.name }
         }
         syncState()
     }
@@ -186,12 +186,6 @@ object ScriptOverlayController {
         return false
     }
 
-    private fun syncRowsAndEnsureContainer(context: Context, stored: List<RecordScript>): Boolean {
-        if (!ensureContainer(context)) return false
-        syncRows(context, stored)
-        return true
-    }
-
     fun hideAllAndStop() {
         val service = AutoClickAccessibilityService.instance
         if (service?.isRunning == true && service.activeScriptId != 0L) {
@@ -209,14 +203,12 @@ object ScriptOverlayController {
         }
         if (!RecorderController.ensurePermissions(context)) return
         OverlayController.hideToolbar()
-        if (!syncRowsAndEnsureContainer(context, ScriptStore.loadScripts(context))) return
+        if (!showScript(context, script)) return
         if (service == null) {
             toast(context, "辅助功能服务未连接，请在系统设置中重新开启")
             RecorderController.openAccessibilitySettings(context)
             return
         }
-        dismissedIds.remove(script.id)
-        syncRows(context, ScriptStore.loadScripts(context))
         service.startScript(script)
         syncState()
     }
@@ -248,7 +240,6 @@ object ScriptOverlayController {
         if (service?.isRunning == true && service.activeScriptId == scriptId) {
             service.stopTask(notify = true, returnToStart = false)
         }
-        dismissedIds.add(scriptId)
         removeRow(scriptId)
         if (chips.isEmpty()) hideAll() else syncState()
     }
@@ -330,7 +321,6 @@ object ScriptOverlayController {
         val activeId = AutoClickAccessibilityService.instance?.activeScriptId ?: 0L
         if (activeId == 0L || chips.containsKey(activeId)) return true
         val script = ScriptStore.findScript(context, activeId) ?: return false
-        dismissedIds.remove(activeId)
         return addRow(context.applicationContext, script) != null
     }
 
